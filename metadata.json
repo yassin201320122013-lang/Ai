@@ -1,0 +1,6 @@
+{
+  "name": "Forma Studio",
+  "description": "AI-powered studio to design, preview, and export interactive web applications and mobile apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
