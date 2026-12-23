@@ -1,4 +1,4 @@
-import type { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import type {
   AppTarget,
   BuilderMode,
@@ -14,6 +14,8 @@ import {
   extractJsonObjectFromText,
   isHtmlTruncated,
   mergeHtmlContinuation,
+  normalizeSuggestedUpgrades,
+  parseImageDataUrl,
   repairCommonSandboxIssues,
 } from '../utils/builderLogic.ts';
 
@@ -187,6 +189,7 @@ interface ArchitectOutput {
   language?: 'ar' | 'en';
   architectureNotes?: string;
   designPalette?: string;
+  suggestedUpgrades?: string[];
   requirements?: Array<{
     id?: string;
     title?: string;
@@ -209,12 +212,95 @@ interface SynthesisOutput {
 interface CriticOutput {
   allRequirementsMet?: boolean;
   issuesFound?: string[];
+  suggestedUpgrades?: string[];
   requirementsStatus?: Array<{
     id?: string;
     implemented?: boolean;
     verificationNote?: string;
   }>;
   patchedHtml?: string;
+}
+
+export async function enhanceUserPromptWithAi(params: {
+  ai: GoogleGenAI;
+  prompt: string;
+  target: AppTarget;
+  hasExistingCode?: boolean;
+}): Promise<{ enhancedPrompt: string; detectedLang: 'ar' | 'en' }> {
+  const { ai, prompt, target, hasExistingCode } = params;
+  const detectedLang = detectPromptLanguage(prompt);
+  const langLabel = detectedLang === 'ar' ? 'Arabic' : 'English';
+
+  const systemInstruction = `You are a Principal Product Manager & UX Architect at Forma Studio.
+Expand a brief user idea into a crystal-clear, comprehensive, production-ready application specification in ${langLabel}.
+Rules:
+1. Keep the user's exact core domain, name, prices, codes, or numbers if provided—NEVER alter user specifics.
+2. Enrich brief prompts into 4-6 concise, actionable sentences specifying:
+   - Exact screens/tabs and navigation structure suited for ${target === 'mobile' ? 'a 390px mobile app with bottom tabs' : 'a responsive full-width desktop web app'}.
+   - Concrete interactive features (live search, filters, calculations, CRUD forms, localStorage persistence, interactive charts/KPIs, or cart drawer).
+   - Realistic sample data volume, crisp typography & harmonious color palette (matching high-contrast editorial design), and ${detectedLang === 'ar' ? 'full Arabic RTL layout' : 'clean English LTR layout'}.
+3. ${hasExistingCode ? 'The user is refining an existing app—focus the enhanced prompt on clean incremental feature additions without erasing existing views.' : 'Return ONLY a JSON object matching the schema.'}`;
+
+  const models: Array<'gemini-helium' | 'gemini-3.5-flash-lite'> = [
+    'gemini-helium',
+    'gemini-3.5-flash-lite',
+  ];
+
+  for (const model of models) {
+    if (isModelOnCooldown(model)) continue;
+    try {
+      const res = await withTimeout(
+        ai.interactions.create({
+          model,
+          input: `User idea (${target}): ${prompt.trim()}`,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                enhancedPrompt: {
+                  type: 'string',
+                  description: `Rich, specific prompt in ${langLabel} ready for immediate code generation (350-900 characters)`,
+                },
+              },
+              required: ['enhancedPrompt'],
+            },
+          },
+        }),
+        20000,
+        'Enhance prompt',
+      );
+      const parsed = safeParseJson<{ enhancedPrompt?: string }>(res.output_text ?? '');
+      if (parsed?.enhancedPrompt?.trim() && parsed.enhancedPrompt.trim().length > prompt.trim().length) {
+        return {
+          enhancedPrompt: parsed.enhancedPrompt.trim().slice(0, 2200),
+          detectedLang,
+        };
+      }
+    } catch (err) {
+      if (isAuthFatalError(err)) throw err;
+      if (isRateLimitError(err)) putModelOnCooldown(model, 5 * 60 * 1000);
+    }
+  }
+
+  // Deterministic graceful enhancement fallback if models are temporarily busy
+  const fallbackAddon =
+    detectedLang === 'ar'
+      ? target === 'mobile'
+        ? 'مع شريط تبويب سفلي متجاوب (390px)، بحث فوري، فلاتر ذكية، نموذج إضافة وتعديل، حفظ البيانات تلقائياً، وتصميم أنيق عالي التباين باللغة العربية RTL.'
+        : 'مع شريط تنقل حديث، بحث وتصفية فورية، لوحة إحصائيات تفاعلية برسوم SVG واضحة، نماذج إدخال وتعديل متكاملة، حفظ البيانات، وتصميم عربي RTL متجاوب.'
+      : target === 'mobile'
+        ? 'with sticky header, thumb-friendly bottom navigation tabs (390px), instant search & filtering, interactive forms, persistent storage, and high-contrast typography.'
+        : 'with clean top navigation, instant search and filters, KPI summary cards with inline SVG charts, interactive CRUD modals, persistent storage, and responsive layout.';
+
+  return {
+    enhancedPrompt: `${prompt.trim()} — ${fallbackAddon}`.slice(0, 2200),
+    detectedLang,
+  };
 }
 
 export async function runAiAppBuilder(params: {
@@ -224,46 +310,65 @@ export async function runAiAppBuilder(params: {
   currentHtml?: string;
   projectName?: string;
   mode: BuilderMode;
+  referenceImageDataUrl?: string;
   onEvent?: (event: BuilderStreamEvent) => void;
 }): Promise<GenerateAppResponse> {
-  const { ai, prompt, target, currentHtml, projectName, mode, onEvent } = params;
+  const { ai, prompt, target, currentHtml, projectName, mode, referenceImageDataUrl, onEvent } = params;
   const detectedLang = detectPromptLanguage(prompt);
+  const parsedRefImage = parseImageDataUrl(referenceImageDataUrl);
 
   // --- STAGE 1: Deep Architect & Literal Spec Extraction ---
   onEvent?.({
     type: 'stage',
     stage: 'architect',
-    labelAr: '١/٣ تحليل الطلب واستخراج كل متطلب بالحرف الواحد...',
-    labelEn: '1/3 Decomposing prompt into exact literal requirements...',
+    labelAr: parsedRefImage
+      ? '١/٣ تحليل الطلب والصورة المرجعية واستخراج البنية الكاملة...'
+      : '١/٣ تحليل الطلب واستخراج كل متطلب بالحرف الواحد...',
+    labelEn: parsedRefImage
+      ? '1/3 Analyzing prompt & reference image into exact specifications...'
+      : '1/3 Decomposing prompt into exact literal requirements...',
   });
 
   let requirements: RequirementSpecItem[] = extractFallbackChecklist(prompt);
   let resolvedLang: 'ar' | 'en' = detectedLang;
   let architectureNotes = '';
   let designPalette = '';
+  let suggestedUpgrades: string[] = [];
   let architectAppName = projectName || '';
 
-  if (mode === 'precision' || prompt.length > 20) {
+  if (mode === 'precision' || prompt.length > 20 || parsedRefImage) {
     try {
       const architectInstruction = `You are a Principal Software Architect and Product Specification Analyst.
-Your job is to extract EVERY SINGLE explicit and implicit requirement from the user's request so that zero details are forgotten or watered down ("execute to the letter").
+Your job is to extract EVERY SINGLE explicit and implicit requirement from the user's request${parsedRefImage ? ' and uploaded visual reference image' : ''} so that zero details are forgotten or watered down ("execute to the letter").
 Rules:
 1. Never summarize away specific features, exact text labels, calculations, discount codes, themes, tabs, roles, or numbers mentioned by the user.
 2. Break the prompt into 4 to 14 atomic, testable Requirement Items (REQ-1, REQ-2, ...) in the same language as the user's prompt (${detectedLang === 'ar' ? 'Arabic' : 'English'}).
-3. Specify concrete architectureNotes (layout hierarchy, state management / localStorage persistence key, key user flows) and designPalette (clean color tokens, typography, RTL/LTR direction).`;
+3. Specify concrete architectureNotes (layout hierarchy, state management / localStorage persistence key, key user flows) and designPalette (clean color tokens, typography, RTL/LTR direction).
+4. Provide 3 smart, high-value next upgrades in suggestedUpgrades (${detectedLang === 'ar' ? 'in Arabic' : 'in English'}) tailored specifically to this app (under 75 chars each, actionable like "أضف التبديل للوضع الليلي وتصدير CSV").`;
 
-      const architectPrompt = `${
+      const architectPromptText = `${
         currentHtml
           ? `Mode: Updating an existing ${target} app named "${projectName || 'App'}".\nUser modification request:\n${prompt}`
           : `Mode: Building a brand-new ${target} app from scratch.\nUser request verbatim:\n${prompt}`
-      }`;
+      }${parsedRefImage ? '\nReference UI image attached: Match its layout structure, visual hierarchy, and color mood while executing every user requirement.' : ''}`;
+
+      const architectInput = parsedRefImage
+        ? [
+            {
+              type: 'image' as const,
+              mime_type: parsedRefImage.mimeType,
+              data: parsedRefImage.base64Data,
+            },
+            { type: 'text' as const, text: architectPromptText },
+          ]
+        : architectPromptText;
 
       const archRes = await withTimeout(
         ai.interactions.create({
           model: 'gemini-helium',
-          input: architectPrompt,
+          input: architectInput,
           system_instruction: architectInstruction,
-          generation_config: { thinking_level: 'low' },
+          generation_config: { thinking_level: mode === 'precision' ? 'medium' : 'low' },
           store: false,
           response_format: {
             type: 'text',
@@ -275,6 +380,11 @@ Rules:
                 language: { type: 'string', description: '"ar" if Arabic prompt, "en" if English prompt' },
                 architectureNotes: { type: 'string', description: 'Concrete architectural plan: views, localStorage state, interactions' },
                 designPalette: { type: 'string', description: 'Typography, surface contrast, and accent color specification' },
+                suggestedUpgrades: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '3 smart context-aware follow-up improvements the user could request next',
+                },
                 requirements: {
                   type: 'array',
                   items: {
@@ -288,11 +398,11 @@ Rules:
                   },
                 },
               },
-              required: ['appName', 'language', 'architectureNotes', 'designPalette', 'requirements'],
+              required: ['appName', 'language', 'architectureNotes', 'designPalette', 'suggestedUpgrades', 'requirements'],
             },
           },
         }),
-        25000,
+        30000,
         'Architect pass',
       );
 
@@ -310,6 +420,7 @@ Rules:
         if (parsedArch.designPalette?.trim()) {
           designPalette = parsedArch.designPalette.trim();
         }
+        suggestedUpgrades = normalizeSuggestedUpgrades(parsedArch.suggestedUpgrades);
         if (Array.isArray(parsedArch.requirements) && parsedArch.requirements.length > 0) {
           requirements = parsedArch.requirements
             .filter((r) => Boolean(r?.title?.trim()))
@@ -331,6 +442,7 @@ Rules:
     type: 'spec',
     requirements,
     architectureNotes,
+    designPalette: designPalette || undefined,
   });
 
   // --- STAGE 2: Precision Full-Code Synthesis ---
@@ -359,13 +471,17 @@ Rules:
 Build a complete, genuinely interactive, self-contained HTML5 application that executes EVERY SINGLE REQUIREMENT literally ("بالحرف الواحد").
 
 Non-negotiable Engineering & Design Rules:
-1. LITERAL EXECUTION: Every item in the Requirements Checklist MUST have working UI AND working JavaScript logic. Never stub features with "coming soon", dead buttons, or fake counters.
+1. LITERAL EXECUTION & RICH INITIAL STATE: Every item in the Requirements Checklist MUST have working UI AND working JavaScript logic. Pre-populate realistic domain sample records (e.g. 5-8 items, categories, realistic metrics) so the app feels alive immediately—never stub features with "coming soon", dead buttons, or empty 0-item screens.
 2. ${targetGuidance}
 3. ${languageContract}
-4. 100% SELF-CONTAINED CSS & SANDBOX-SAFE STORAGE: DO NOT load external CSS/JS frameworks like cdn.tailwindcss.com (external scripts fail or flash unstyled content inside sandboxed iframes!). Write complete, clean, responsive <style> CSS directly inside <head> (CSS variables, Grid, Flexbox, hover/focus states, modal hidden/open states, media queries). ALWAYS add explicit width="..." height="..." attributes AND inline style dimensions on EVERY <svg> tag (e.g., width="20" height="20") so icons NEVER blow up full-screen! Also wrap ALL localStorage reads/writes in try { ... } catch (e) { return memoryFallback; } so sandboxed iframes never throw SecurityError!
+4. 100% SELF-CONTAINED CSS & SANDBOX-SAFE STORAGE: DO NOT load external CSS/JS frameworks like cdn.tailwindcss.com (external scripts fail or flash unstyled content inside sandboxed iframes!). Write complete, clean, responsive <style> CSS directly inside <head> (CSS variables, Grid, Flexbox, hover/focus-visible states, modal hidden/open states, overflow-x: hidden, media queries down to 375px). ALWAYS add explicit width="..." height="..." attributes AND inline style dimensions on EVERY <svg> tag (e.g., width="20" height="20") so icons NEVER blow up full-screen! Also wrap ALL localStorage reads/writes in try { ... } catch (e) { return memoryFallback; } so sandboxed iframes never throw SecurityError!
 5. ZERO DIALOG POPUPS: NEVER call alert(), confirm(), or prompt(). Build clean inline toast banners or custom modal dialogs inside the DOM instead.
-6. ZERO EXTERNAL STOCK IMAGES: NEVER use unsplash.com, picsum.photos, or placeholder.com URLs. Craft bespoke inline SVGs, clean CSS product cards/diagrams, or canvas/SVG charts instead.
-7. VISUAL QUALITY: High WCAG AA contrast (>= 4.5:1), tabular-nums on all metrics/prices/tables, clean whitespace, and zero broken DOM ID references.`;
+6. ZERO EXTERNAL STOCK IMAGES: NEVER use unsplash.com, picsum.photos, or placeholder.com URLs. Craft crisp bespoke inline SVGs (with explicit dimensions), clean CSS product cards/illustrations, or inline SVG data charts instead.
+7. VISUAL QUALITY & ACCESSIBILITY: High WCAG AA contrast (>= 4.5:1), tabular-nums on all metrics/prices/tables, interactive empty states, keyboard-accessible focus rings, and zero broken DOM ID references.${
+    parsedRefImage
+      ? '\n8. VISUAL REFERENCE IMAGE ATTACHED: Faithfully adapt the layout architecture, surface contrast, and color accents from the attached reference screenshot/wireframe while translating copy and RTL/LTR direction cleanly.'
+      : ''
+  }`;
 
   const synthesisPrompt = `${
     currentHtml
@@ -440,8 +556,8 @@ ${designPalette ? `\nVisual Tokens: ${designPalette}` : ''}`
     {
       label: mode === 'precision' ? 'Precision synthesis (Helium)' : 'Fast synthesis (Helium)',
       model: 'gemini-helium',
-      thinkingLevel: 'low',
-      timeoutMs: isComplexJob ? 95000 : 75000,
+      thinkingLevel: mode === 'precision' ? 'medium' : 'minimal',
+      timeoutMs: isComplexJob ? 105000 : 80000,
       outputMode: 'raw-html',
     },
     {
@@ -504,10 +620,21 @@ ${designPalette ? `\nVisual Tokens: ${designPalette}` : ''}`
           ? `${synthesisPrompt}${compactNote}\n\nIMPORTANT: Return ONLY the complete, valid HTML5 document starting with <!doctype html> and ending with </html>. Do NOT wrap it in JSON.`
           : synthesisPrompt;
 
+      const modelInput = parsedRefImage
+        ? [
+            {
+              type: 'image' as const,
+              mime_type: parsedRefImage.mimeType,
+              data: parsedRefImage.base64Data,
+            },
+            { type: 'text' as const, text: inputText },
+          ]
+        : inputText;
+
       const buildRes = await withTimeout(
         ai.interactions.create({
           model: attempt.model,
-          input: inputText,
+          input: modelInput,
           system_instruction: synthesisInstruction,
           generation_config: { thinking_level: attempt.thinkingLevel },
           store: false,
@@ -633,11 +760,12 @@ ${designPalette ? `\nVisual Tokens: ${designPalette}` : ''}`
       const criticInstruction = `You are a Principal QA Engineer & Code Critic inside Forma Studio.
 Audit the generated HTML5 application strictly against:
 1. The verbatim user prompt (was EVERY single feature, rule, discount/calculation, language, RTL direction, and screen implemented literally with zero omissions?).
-2. Technical correctness: valid JS syntax, every onclick/addEventListener target exists, zero alert()/confirm()/prompt(), NO external cdn.tailwindcss.com dependency (must have complete inline <style> CSS), EVERY <svg> MUST have explicit width/height attributes, ALL localStorage/sessionStorage calls MUST be wrapped in try { ... } catch { ... } with in-memory fallback, zero external unsplash/picsum/placeholder URLs, responsive layout, high WCAG AA contrast.
+2. Technical correctness: valid JS syntax, every onclick/addEventListener target exists, zero alert()/confirm()/prompt(), NO external cdn.tailwindcss.com dependency (must have complete inline <style> CSS), EVERY <svg> MUST have explicit width/height attributes, ALL localStorage/sessionStorage calls MUST be wrapped in try { ... } catch { ... } with in-memory fallback, zero external unsplash/picsum/placeholder URLs, responsive layout down to 375px without horizontal overflow, high WCAG AA contrast.
 3. Deterministic issues detected: ${initialAudit.issues.length > 0 ? initialAudit.issues.join(' | ') : 'None detected by static checks.'}
 
 If EVERYTHING is genuinely complete, working, sandbox-safe, and bug-free, set allRequirementsMet=true and set patchedHtml="".
-If ANY requirement is missing, partially stubbed, uses unguarded localStorage, or fails RTL/mobile/contrast rules, set allRequirementsMet=false and return the COMPLETE repaired <!doctype html> document in patchedHtml fixing ALL issues.`;
+If ANY requirement is missing, partially stubbed, uses unguarded localStorage, or fails RTL/mobile/contrast rules, set allRequirementsMet=false and return the COMPLETE repaired <!doctype html> document in patchedHtml fixing ALL issues.
+Also propose up to 3 high-impact follow-up upgrades in suggestedUpgrades (${resolvedLang === 'ar' ? 'in Arabic' : 'in English'}).`;
 
       const criticInput = `Target platform: ${target}
 Expected language: ${resolvedLang}
@@ -657,7 +785,7 @@ ${finalHtml.slice(0, 90000)}
           model: 'gemini-helium',
           input: criticInput,
           system_instruction: criticInstruction,
-          generation_config: { thinking_level: 'low' },
+          generation_config: { thinking_level: mode === 'precision' ? 'medium' : 'low' },
           store: false,
           response_format: {
             type: 'text',
@@ -667,6 +795,10 @@ ${finalHtml.slice(0, 90000)}
               properties: {
                 allRequirementsMet: { type: 'boolean' },
                 issuesFound: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+                suggestedUpgrades: {
                   type: 'array',
                   items: { type: 'string' },
                 },
@@ -687,16 +819,21 @@ ${finalHtml.slice(0, 90000)}
                   description: 'Complete fixed <!doctype html> document if repairs were needed, otherwise empty string',
                 },
               },
-              required: ['allRequirementsMet', 'issuesFound', 'requirementsStatus', 'patchedHtml'],
+              required: ['allRequirementsMet', 'issuesFound', 'suggestedUpgrades', 'requirementsStatus', 'patchedHtml'],
             },
           },
         }),
-        45000,
+        48000,
         'Critic pass',
       );
 
       const parsedCritic = safeParseJson<CriticOutput>(criticRes.output_text ?? '');
       if (parsedCritic) {
+        const criticUpgrades = normalizeSuggestedUpgrades(parsedCritic.suggestedUpgrades);
+        if (criticUpgrades.length > 0) {
+          suggestedUpgrades = criticUpgrades.slice(0, 3);
+        }
+
         if (parsedCritic.patchedHtml && parsedCritic.patchedHtml.trim().length > 400) {
           const cleanedPatch = cleanHtmlOutput(parsedCritic.patchedHtml);
           if (
@@ -755,6 +892,24 @@ ${finalHtml.slice(0, 90000)}
     Number(parsedBuild.screens) || 1,
   );
 
+  const fallbackUpgrades =
+    resolvedLang === 'ar'
+      ? [
+          'أضف تبديل الوضع الليلي والفاتح مع حفظ التفضيل',
+          'أضف زر تصدير البيانات كملف CSV أو طباعة مرتبة',
+          'أضف لوحة إحصائيات ورسوم بيانية تفاعلية',
+        ]
+      : [
+          'Add Dark & Light theme toggle with saved preference',
+          'Add CSV export and clean print summary view',
+          'Add interactive SVG analytics chart & summary KPIs',
+        ];
+
+  const finalUpgrades =
+    suggestedUpgrades.length > 0
+      ? suggestedUpgrades.slice(0, 3)
+      : fallbackUpgrades;
+
   const responsePayload: GenerateAppResponse = {
     name: (parsedBuild.name || architectAppName || projectName || 'Generated App').trim(),
     summary: (parsedBuild.summary || 'Built to specification').trim(),
@@ -762,6 +917,8 @@ ${finalHtml.slice(0, 90000)}
     html: finalHtml,
     requirements: mergedRequirements,
     architectureNotes: architectureNotes || undefined,
+    designPalette: designPalette || undefined,
+    suggestedUpgrades: finalUpgrades,
     verified: finalAudit.passed && allChecklistDone,
     repairApplied,
     builderMode: mode,

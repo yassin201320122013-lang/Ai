@@ -8,6 +8,8 @@ import {
   extractJsonObjectFromText,
   isHtmlTruncated,
   mergeHtmlContinuation,
+  normalizeSuggestedUpgrades,
+  parseImageDataUrl,
   parseSseEventChunk,
   repairCommonSandboxIssues,
 } from './builderLogic.ts';
@@ -148,5 +150,33 @@ describe('HTML continuation and sandbox auto-repair helpers', () => {
     assert.ok(/name="viewport"/i.test(fixed));
     assert.ok(/lang="ar" dir="rtl"/i.test(fixed));
     assert.ok(/<svg width="20" height="20"/i.test(fixed));
+  });
+});
+
+describe('Multimodal image & suggested upgrade helpers', () => {
+  it('parses valid base64 image data URLs and normalizes image/jpg to image/jpeg', () => {
+    const sampleBase64 = 'A'.repeat(40);
+    const pngParsed = parseImageDataUrl(`data:image/png;base64,${sampleBase64}`);
+    assert.deepEqual(pngParsed, { mimeType: 'image/png', base64Data: sampleBase64 });
+
+    const jpgParsed = parseImageDataUrl(`data:image/jpg;base64,${sampleBase64}`);
+    assert.deepEqual(jpgParsed, { mimeType: 'image/jpeg', base64Data: sampleBase64 });
+
+    assert.equal(parseImageDataUrl(`data:image/svg+xml;base64,${sampleBase64}`), null);
+    assert.equal(parseImageDataUrl('not-a-data-url'), null);
+  });
+
+  it('normalizes, deduplicates, and caps suggested AI upgrades to 4 items', () => {
+    const normalized = normalizeSuggestedUpgrades([
+      'أضف الوضع الليلي',
+      'أضف الوضع الليلي',
+      'ok',
+      'أضف تصدير الفواتير إلى CSV',
+      'أضف تصفية حسب السعر والتقييم',
+      'أضف بحث صوتي أو اختصارات لوحة المفاتيح',
+      'خيار خامس يجب أن يتجاهل',
+    ]);
+    assert.equal(normalized.length, 4);
+    assert.equal(normalized[0], 'أضف الوضع الليلي');
   });
 });

@@ -216,6 +216,8 @@ export function appendProjectVersion(
     verified?: boolean;
     repairApplied?: boolean;
     architectureNotes?: string;
+    designPalette?: string;
+    suggestedUpgrades?: string[];
   },
 ): StudioProject {
   const now = new Date().toISOString();
@@ -230,6 +232,8 @@ export function appendProjectVersion(
     verified: params.verified,
     repairApplied: params.repairApplied,
     architectureNotes: params.architectureNotes,
+    designPalette: params.designPalette,
+    suggestedUpgrades: params.suggestedUpgrades,
   };
 
   return {
@@ -244,17 +248,21 @@ export function appendProjectVersion(
   };
 }
 
-export function formatRelativeTime(isoDate: string, nowMs = Date.now()): string {
+export function formatRelativeTime(
+  isoDate: string,
+  nowMs = Date.now(),
+  lang: 'ar' | 'en' = 'en',
+): string {
   const thenMs = Date.parse(isoDate);
   if (Number.isNaN(thenMs)) {
-    return 'just now';
+    return lang === 'ar' ? 'الآن' : 'just now';
   }
   const diffSec = Math.max(0, Math.floor((nowMs - thenMs) / 1000));
-  if (diffSec < 45) return 'just now';
+  if (diffSec < 45) return lang === 'ar' ? 'الآن' : 'just now';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 60) return lang === 'ar' ? `قبل ${diffMin} د` : `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return lang === 'ar' ? `قبل ${diffHr} س` : `${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d ago`;
+  return lang === 'ar' ? `قبل ${diffDay} ي` : `${diffDay}d ago`;
 }

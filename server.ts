@@ -1,10 +1,21 @@
 import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import { readServerStore, writeServerStore } from './src/server/store.ts';
+import { readServerStore, writeServerStore, type ServerStoreData } from './src/server/store.ts';
+import {
+  verifyFirebaseIdToken,
+  verifyStripeWebhookSignature,
+  type VerifiedFirebaseUser,
+} from './src/server/firebaseAuth.ts';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  dispatchTransactionalEmail,
+  getResendConfig,
+} from './src/server/mailer.ts';
 import {
   calculateRevenueSplit,
   clampPlatformFeePercent,
@@ -15,6 +26,7 @@ import {
   validatePayoutInput,
   validatePublishInput,
 } from './src/utils/monetizationLogic.ts';
+import { computeRatingStats, validateReviewInput } from './src/utils/reviewLogic.ts';
 import {
   isReservedSiteSlug,
   isValidTicketStatus,
@@ -24,16 +36,23 @@ import {
   validateTicketInput,
 } from './src/utils/supportLogic.ts';
 import {
+  normalizeCustomDomain,
+  stripVisualEditorArtifacts,
+  validateCustomDomain,
+} from './src/utils/visualEditLogic.ts';
+import {
   computeUserWalletSummary,
   maskCardNumber,
   normalizeMonthTwoDigits,
   normalizeYearTwoDigits,
   validateCardInput,
 } from './src/utils/walletLogic.ts';
-import { runAiAppBuilder } from './src/server/aiBuilder.ts';
+import { enhanceUserPromptWithAi, runAiAppBuilder } from './src/server/aiBuilder.ts';
 import type {
   BuilderMode,
   BuilderStreamEvent,
+  MarketplaceReview,
+  NotificationPreferences,
   PayoutRequest,
   PublishedApp,
   SaleTransaction,
@@ -91,11 +110,128 @@ function verifyEnvPasscode(passcode: string, envPasscode: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function getStripeWebhookSecret(): string | null {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  return secret && secret.length > 8 ? secret : null;
+}
+
+function resolveRequestOrigin(req: express.Request): string {
+  if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL') {
+    return process.env.APP_URL.replace(/\/$/, '');
+  }
+  const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim();
+  const proto = forwardedProto || req.protocol || 'https';
+  const host = req.get('host') || 'localhost:3000';
+  return `${proto}://${host}`;
+}
+
+async function getAuthenticatedFirebaseUser(
+  req: express.Request,
+): Promise<VerifiedFirebaseUser | null> {
+  const auth = req.headers.authorization ?? '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice('Bearer '.length).trim();
+  if (!token || activeAdminSessions.has(token)) return null;
+  return verifyFirebaseIdToken(token);
+}
+
 function requireAdminToken(req: express.Request): boolean {
   const auth = req.headers.authorization ?? '';
   if (!auth.startsWith('Bearer ')) return false;
   const token = auth.slice('Bearer '.length).trim();
   return activeAdminSessions.has(token);
+}
+
+async function canModifyOwnedSite(
+  req: express.Request,
+  site: PublishedApp,
+): Promise<{ allowed: boolean; status: number; error?: string; authUser: VerifiedFirebaseUser | null }> {
+  const authUser = await getAuthenticatedFirebaseUser(req);
+  if (!site.ownerUid) {
+    return { allowed: true, status: 200, authUser };
+  }
+  if (requireAdminToken(req) || (authUser && authUser.uid === site.ownerUid)) {
+    return { allowed: true, status: 200, authUser };
+  }
+  if (!authUser) {
+    return {
+      allowed: false,
+      status: 401,
+      error: 'Sign in with the site owner account to modify this published site.',
+      authUser: null,
+    };
+  }
+  return {
+    allowed: false,
+    status: 403,
+    error: 'Only the creator who owns this published site can modify it.',
+    authUser,
+  };
+}
+
+async function recordPaidStripePurchase(params: {
+  store: ServerStoreData;
+  sessionId: string;
+  slug: string;
+  buyerName: string;
+  buyerEmail: string;
+}): Promise<{ tx: SaleTransaction; alreadyRecorded: boolean } | null> {
+  const { store, sessionId, slug, buyerName, buyerEmail } = params;
+  const existing = store.transactions.find((t) => t.id === `stripe_${sessionId}`);
+  if (existing) {
+    return { tx: existing, alreadyRecorded: true };
+  }
+  const appIdx = store.published.findIndex((p) => p.slug === slug);
+  if (appIdx === -1) return null;
+
+  const targetApp = store.published[appIdx];
+  const split = calculateRevenueSplit(targetApp.priceCents, store.platform.feePercent);
+  const unlockToken = `tok_${crypto.randomBytes(12).toString('hex')}`;
+
+  const tx: SaleTransaction = {
+    id: `stripe_${sessionId}`,
+    reference: `PAY-${1001 + store.transactions.length}`,
+    slug: targetApp.slug,
+    appName: targetApp.name,
+    creatorName: targetApp.creatorName,
+    creatorEmail: targetApp.creatorEmail,
+    buyerName: buyerName || 'Customer',
+    buyerEmail: buyerEmail || 'customer@example.com',
+    grossCents: split.grossCents,
+    creatorShareCents: split.creatorShareCents,
+    platformFeeCents: split.platformFeeCents,
+    platformFeePercent: split.platformFeePercent,
+    mode: 'stripe',
+    unlockToken,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.published[appIdx] = {
+    ...targetApp,
+    salesCount: targetApp.salesCount + 1,
+    grossRevenueCents: targetApp.grossRevenueCents + split.grossCents,
+    creatorEarningsCents: targetApp.creatorEarningsCents + split.creatorShareCents,
+    platformFeesCents: targetApp.platformFeesCents + split.platformFeeCents,
+  };
+  store.transactions = [tx, ...store.transactions].slice(0, 200);
+
+  await Promise.all([
+    dispatchTransactionalEmail(store, {
+      toEmail: tx.buyerEmail,
+      subject: `Receipt & Unlock Link for ${targetApp.name} (${tx.reference})`,
+      text: `Thanks ${tx.buyerName}! Your purchase of ${targetApp.name} (${formatCents(tx.grossCents)}) is confirmed.\nUnlock URL: /${targetApp.slug}?unlock=${unlockToken}`,
+      eventType: 'purchase_receipt',
+    }),
+    dispatchTransactionalEmail(store, {
+      toEmail: tx.creatorEmail,
+      subject: `New Sale: ${targetApp.name} (+${formatCents(tx.creatorShareCents)})`,
+      text: `Good news ${tx.creatorName}! ${tx.buyerName} purchased ${targetApp.name}. Your ${100 - tx.platformFeePercent}% share (${formatCents(tx.creatorShareCents)}) was added to your wallet.`,
+      eventType: 'creator_sale',
+    }),
+  ]);
+
+  writeServerStore(store);
+  return { tx, alreadyRecorded: false };
 }
 
 function cleanHtmlOutput(raw: string): string {
@@ -272,6 +408,73 @@ function renderPaywallHtml(app: PublishedApp, stripeEnabled: boolean): string {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  // Stripe Webhook MUST receive raw body BEFORE express.json()
+  app.post(
+    '/api/webhooks/stripe',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    async (req, res) => {
+      const webhookSecret = getStripeWebhookSecret();
+      const rawBody = Buffer.isBuffer(req.body)
+        ? req.body
+        : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+
+      if (webhookSecret) {
+        const sigHeader = String(req.headers['stripe-signature'] || '');
+        if (!verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret)) {
+          res.status(400).json({ error: 'Invalid Stripe webhook signature.' });
+          return;
+        }
+      }
+
+      let event: {
+        id?: string;
+        type?: string;
+        data?: {
+          object?: {
+            id?: string;
+            payment_status?: string;
+            customer_details?: { email?: string; name?: string };
+            metadata?: { slug?: string; buyerName?: string; buyerEmail?: string };
+          };
+        };
+      };
+
+      try {
+        event = JSON.parse(rawBody.toString('utf-8')) as typeof event;
+      } catch {
+        res.status(400).json({ error: 'Malformed webhook payload.' });
+        return;
+      }
+
+      if (event.type === 'checkout.session.completed' && event.data?.object) {
+        const session = event.data.object;
+        const sessionId = (session.id || '').trim();
+        const rawSlug = session.metadata?.slug || '';
+        const slug = rawSlug ? sanitizeSlug(rawSlug) : '';
+        if (sessionId && slug && session.payment_status === 'paid') {
+          const store = readServerStore();
+          await recordPaidStripePurchase({
+            store,
+            sessionId,
+            slug,
+            buyerName:
+              session.metadata?.buyerName ||
+              session.customer_details?.name ||
+              'Customer',
+            buyerEmail:
+              session.metadata?.buyerEmail ||
+              session.customer_details?.email ||
+              'customer@example.com',
+          });
+        }
+      }
+
+      res.json({ received: true, verified: Boolean(webhookSecret) });
+    },
+  );
+
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -280,10 +483,45 @@ async function startServer() {
       ok: true,
       hasApiKey: Boolean(getAiClient()),
       stripeConfigured: Boolean(getStripeKey()),
+      stripeWebhookConfigured: Boolean(getStripeWebhookSecret()),
+      resendConfigured: Boolean(getResendConfig().apiKey),
       ticketsCount: store.tickets.length,
       publishedCount: store.published.length,
       platformFeePercent: store.platform.feePercent,
     });
+  });
+
+  // --- AI Prompt Enhancer API ---
+  app.post('/api/ai/enhance-prompt', async (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const target = req.body?.target === 'mobile' ? 'mobile' : 'web';
+    const hasExistingCode = Boolean(req.body?.hasExistingCode);
+
+    if (!prompt || prompt.length < 3) {
+      res.status(400).json({ error: 'Enter at least 3 characters of your idea before enhancing.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured yet. Add GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const enhanced = await enhanceUserPromptWithAi({
+        ai,
+        prompt: prompt.slice(0, 2000),
+        target,
+        hasExistingCode,
+      });
+      res.json(enhanced);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to enhance prompt.';
+      res.status(mapGeminiErrorStatus(message)).json({ error: message });
+    }
   });
 
   // --- AI App Generator API (3-Stage Precision Architect + Verifier) ---
@@ -293,6 +531,10 @@ async function startServer() {
     const currentHtml = typeof req.body?.currentHtml === 'string' ? req.body.currentHtml.trim() : '';
     const projectName = typeof req.body?.projectName === 'string' ? req.body.projectName.trim() : '';
     const mode: BuilderMode = req.body?.mode === 'fast' ? 'fast' : 'precision';
+    const referenceImageDataUrl =
+      typeof req.body?.referenceImageDataUrl === 'string'
+        ? req.body.referenceImageDataUrl.trim()
+        : '';
 
     if (!prompt || prompt.length < 4) {
       res.status(400).json({ error: 'Describe the web or mobile app you want to build (at least 4 characters).' });
@@ -315,6 +557,7 @@ async function startServer() {
         currentHtml: currentHtml || undefined,
         projectName: projectName || undefined,
         mode,
+        referenceImageDataUrl: referenceImageDataUrl || undefined,
       });
       res.json(result);
     } catch (err: unknown) {
@@ -329,6 +572,10 @@ async function startServer() {
     const currentHtml = typeof req.body?.currentHtml === 'string' ? req.body.currentHtml.trim() : '';
     const projectName = typeof req.body?.projectName === 'string' ? req.body.projectName.trim() : '';
     const mode: BuilderMode = req.body?.mode === 'fast' ? 'fast' : 'precision';
+    const referenceImageDataUrl =
+      typeof req.body?.referenceImageDataUrl === 'string'
+        ? req.body.referenceImageDataUrl.trim()
+        : '';
 
     if (!prompt || prompt.length < 4) {
       res.status(400).json({ error: 'Describe the web or mobile app you want to build (at least 4 characters).' });
@@ -368,6 +615,7 @@ async function startServer() {
         currentHtml: currentHtml || undefined,
         projectName: projectName || undefined,
         mode,
+        referenceImageDataUrl: referenceImageDataUrl || undefined,
         onEvent: sendEvent,
       });
       sendEvent({ type: 'result', result });
@@ -531,7 +779,7 @@ Live platform facts:
     res.json({ tickets: store.tickets });
   });
 
-  app.post('/api/tickets', (req, res) => {
+  app.post('/api/tickets', async (req, res) => {
     const payload = {
       customerName: typeof req.body?.customerName === 'string' ? req.body.customerName : '',
       customerEmail: typeof req.body?.customerEmail === 'string' ? req.body.customerEmail : '',
@@ -564,11 +812,17 @@ Live platform facts:
     };
 
     store.tickets = [ticket, ...store.tickets].slice(0, 100);
+    await dispatchTransactionalEmail(store, {
+      toEmail: ticket.customerEmail,
+      subject: `Support Ticket Received [${ticket.reference}]: ${ticket.subject}`,
+      text: `Hi ${ticket.customerName}, we received your ${ticket.category} support ticket (${ticket.reference}). Our team will follow up shortly.`,
+      eventType: 'ticket_created',
+    });
     writeServerStore(store);
     res.status(201).json({ ticket });
   });
 
-  app.patch('/api/tickets/:id', (req, res) => {
+  app.patch('/api/tickets/:id', async (req, res) => {
     const id = req.params.id;
     const status = typeof req.body?.status === 'string' ? req.body.status : '';
     if (!isValidTicketStatus(status)) {
@@ -589,6 +843,12 @@ Live platform facts:
       updatedAt: new Date().toISOString(),
     };
     store.tickets[index] = updated;
+    await dispatchTransactionalEmail(store, {
+      toEmail: updated.customerEmail,
+      subject: `Ticket ${updated.reference} status updated to ${status.replace('_', ' ')}`,
+      text: `Hi ${updated.customerName}, your support ticket "${updated.subject}" (${updated.reference}) is now ${status.replace('_', ' ')}.`,
+      eventType: 'ticket_updated',
+    });
     writeServerStore(store);
     res.json({ ticket: updated });
   });
@@ -620,22 +880,99 @@ Live platform facts:
         grossRevenueCents: appItem.grossRevenueCents,
         creatorEarningsCents: appItem.creatorEarningsCents,
         platformFeesCents: appItem.platformFeesCents,
+        avgRating: appItem.avgRating ?? 0,
+        reviewsCount: appItem.reviewsCount ?? 0,
+        customDomain: appItem.customDomain,
+        customDomainVerified: appItem.customDomainVerified,
       })),
       totals,
       platformFeePercent: store.platform.feePercent,
       stripeConfigured: Boolean(getStripeKey()),
+      stripeWebhookConfigured: Boolean(getStripeWebhookSecret()),
     });
   });
 
-  app.post('/api/publish', (req, res) => {
+  // --- Marketplace Reviews & Ratings API ---
+  app.get('/api/marketplace/:slug/reviews', (req, res) => {
+    const slug = sanitizeSlug(req.params.slug || '');
+    const store = readServerStore();
+    const reviews = store.reviews.filter((r) => r.slug === slug);
+    const stats = computeRatingStats(reviews);
+    res.json({
+      reviews,
+      avgRating: stats.avgRating,
+      reviewsCount: stats.reviewsCount,
+    });
+  });
+
+  app.post('/api/marketplace/:slug/reviews', (req, res) => {
+    const slug = sanitizeSlug(req.params.slug || '');
+    const reviewerName = typeof req.body?.reviewerName === 'string' ? req.body.reviewerName.trim() : '';
+    const reviewerEmail = typeof req.body?.reviewerEmail === 'string' ? req.body.reviewerEmail.trim() : '';
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+    const rating = Math.round(Number(req.body?.rating) || 0);
+
+    const check = validateReviewInput({ reviewerName, rating, comment });
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    const store = readServerStore();
+    const appIdx = store.published.findIndex((p) => p.slug === slug);
+    if (appIdx === -1) {
+      res.status(404).json({ error: 'Marketplace app not found.' });
+      return;
+    }
+
+    const verifiedBuyer =
+      Boolean(reviewerEmail) &&
+      store.transactions.some(
+        (tx) =>
+          tx.slug === slug &&
+          tx.buyerEmail.toLowerCase() === reviewerEmail.toLowerCase(),
+      );
+
+    const review: MarketplaceReview = {
+      id: `rev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      slug,
+      reviewerName: reviewerName.slice(0, 60),
+      ...(reviewerEmail ? { reviewerEmail: reviewerEmail.slice(0, 120) } : {}),
+      rating,
+      comment: comment.slice(0, 400),
+      verifiedBuyer,
+      createdAt: new Date().toISOString(),
+    };
+
+    store.reviews = [review, ...store.reviews].slice(0, 400);
+    const itemReviews = store.reviews.filter((r) => r.slug === slug);
+    const stats = computeRatingStats(itemReviews);
+    store.published[appIdx] = {
+      ...store.published[appIdx],
+      avgRating: stats.avgRating,
+      reviewsCount: stats.reviewsCount,
+    };
+
+    writeServerStore(store);
+    res.status(201).json({
+      review,
+      avgRating: stats.avgRating,
+      reviewsCount: stats.reviewsCount,
+    });
+  });
+
+  app.post('/api/publish', async (req, res) => {
+    const authUser = await getAuthenticatedFirebaseUser(req);
     const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const target = req.body?.target === 'mobile' ? 'mobile' : 'web';
-    const html = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
+    const rawHtml = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
+    const html = stripVisualEditorArtifacts(rawHtml);
     const requestedSlug = typeof req.body?.slug === 'string' ? req.body.slug : name;
     const requestedCreatorName = typeof req.body?.creatorName === 'string' ? req.body.creatorName.trim() : '';
     const requestedCreatorEmail = typeof req.body?.creatorEmail === 'string' ? req.body.creatorEmail.trim() : '';
     const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim() : '';
+    const bodyOwnerUid = typeof req.body?.ownerUid === 'string' ? req.body.ownerUid.trim().slice(0, 128) : '';
     const priceCents = Math.max(0, Math.round(Number(req.body?.priceCents) || 0));
 
     const check = validatePublishInput({
@@ -662,7 +999,16 @@ Live platform facts:
     );
     const existingIdx = store.published.findIndex((p) => p.slug === slug);
     const existing = existingIdx >= 0 ? store.published[existingIdx] : null;
+    if (existing) {
+      const authCheck = await canModifyOwnedSite(req, existing);
+      if (!authCheck.allowed) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+    }
+
     const now = new Date().toISOString();
+    const resolvedOwnerUid = authUser?.uid || existing?.ownerUid || bodyOwnerUid || undefined;
 
     const record: PublishedApp = {
       slug,
@@ -672,6 +1018,8 @@ Live platform facts:
       html,
       publishedAt: now,
       views: existing ? existing.views : 0,
+      dailyViews: existing?.dailyViews ?? {},
+      ownerUid: resolvedOwnerUid,
       creatorName: creatorName.slice(0, 50),
       creatorEmail,
       priceCents,
@@ -680,6 +1028,11 @@ Live platform facts:
       grossRevenueCents: existing ? existing.grossRevenueCents : 0,
       creatorEarningsCents: existing ? existing.creatorEarningsCents : 0,
       platformFeesCents: existing ? existing.platformFeesCents : 0,
+      avgRating: existing?.avgRating ?? 0,
+      reviewsCount: existing?.reviewsCount ?? 0,
+      customDomain: existing?.customDomain,
+      customDomainVerified: existing?.customDomainVerified,
+      customDomainToken: existing?.customDomainToken,
     };
 
     if (existingIdx >= 0) {
@@ -693,6 +1046,215 @@ Live platform facts:
       published: record,
       url: `/${slug}`,
       legacyUrl: `/p/${slug}`,
+    });
+  });
+
+  app.patch('/api/published/:slug', async (req, res) => {
+    const currentSlug = sanitizeSlug(req.params.slug || '');
+    const store = readServerStore();
+    const idx = store.published.findIndex((p) => p.slug === currentSlug);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Published site not found.' });
+      return;
+    }
+
+    const existing = store.published[idx];
+    const authCheck = await canModifyOwnedSite(req, existing);
+    if (!authCheck.allowed) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    const nextName =
+      typeof req.body?.name === 'string' && req.body.name.trim()
+        ? req.body.name.trim().slice(0, 60)
+        : existing.name;
+    const nextSummary =
+      typeof req.body?.summary === 'string'
+        ? req.body.summary.trim().slice(0, 200)
+        : existing.summary;
+    const rawPrice = req.body?.priceCents;
+    const nextPriceCents =
+      typeof rawPrice === 'number' && Number.isFinite(rawPrice)
+        ? Math.min(99900, Math.max(0, Math.round(rawPrice)))
+        : existing.priceCents;
+    const requestedSlug =
+      typeof req.body?.slug === 'string' && req.body.slug.trim()
+        ? req.body.slug.trim()
+        : existing.slug;
+
+    const nextSlug =
+      sanitizeSlug(requestedSlug) === existing.slug
+        ? existing.slug
+        : resolveUniqueSiteSlug(requestedSlug, store.published, existing.projectId);
+
+    const updated: PublishedApp = {
+      ...existing,
+      slug: nextSlug,
+      name: nextName,
+      summary: nextSummary,
+      priceCents: nextPriceCents,
+    };
+
+    store.published[idx] = updated;
+    writeServerStore(store);
+    res.json({
+      published: updated,
+      url: `/${nextSlug}`,
+      legacyUrl: `/p/${nextSlug}`,
+    });
+  });
+
+  app.delete('/api/published/:slug', async (req, res) => {
+    const currentSlug = sanitizeSlug(req.params.slug || '');
+    const store = readServerStore();
+    const existing = store.published.find((p) => p.slug === currentSlug);
+    if (!existing) {
+      res.status(404).json({ error: 'Published site not found.' });
+      return;
+    }
+    const authCheck = await canModifyOwnedSite(req, existing);
+    if (!authCheck.allowed) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    store.published = store.published.filter((p) => p.slug !== currentSlug);
+    writeServerStore(store);
+    res.json({ ok: true, slug: currentSlug });
+  });
+
+  // --- Custom Domain Binding & Live DNS Verification API ---
+  app.post('/api/published/:slug/domain', async (req, res) => {
+    const slug = sanitizeSlug(req.params.slug || '');
+    const rawDomain = typeof req.body?.domain === 'string' ? req.body.domain.trim() : '';
+
+    const store = readServerStore();
+    const idx = store.published.findIndex((p) => p.slug === slug);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Published site not found.' });
+      return;
+    }
+
+    const existing = store.published[idx];
+    const authCheck = await canModifyOwnedSite(req, existing);
+    if (!authCheck.allowed) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    if (!rawDomain) {
+      const cleared: PublishedApp = {
+        ...existing,
+        customDomain: undefined,
+        customDomainVerified: false,
+        customDomainToken: undefined,
+      };
+      store.published[idx] = cleared;
+      writeServerStore(store);
+      res.json({ published: cleared });
+      return;
+    }
+
+    const check = validateCustomDomain(rawDomain);
+    if (!check.valid || !check.domain) {
+      res.status(400).json({ error: check.error || 'Invalid custom domain.' });
+      return;
+    }
+
+    const conflict = store.published.some(
+      (p) => p.slug !== slug && p.customDomain === check.domain,
+    );
+    if (conflict) {
+      res.status(409).json({ error: 'This custom domain is already bound to another site.' });
+      return;
+    }
+
+    const verificationToken =
+      existing.customDomain === check.domain && existing.customDomainToken
+        ? existing.customDomainToken
+        : `forma-verify-${crypto.randomBytes(6).toString('hex')}`;
+
+    const updated: PublishedApp = {
+      ...existing,
+      customDomain: check.domain,
+      customDomainVerified: false,
+      customDomainToken: verificationToken,
+    };
+    store.published[idx] = updated;
+    writeServerStore(store);
+
+    const originHost = normalizeCustomDomain(resolveRequestOrigin(req));
+    res.json({
+      published: updated,
+      dnsRecords: [
+        { type: 'CNAME', host: check.domain, value: originHost || 'sites.forma-studio.app' },
+        { type: 'TXT', host: `_forma-verify.${check.domain}`, value: verificationToken },
+      ],
+    });
+  });
+
+  app.post('/api/published/:slug/domain/verify', async (req, res) => {
+    const slug = sanitizeSlug(req.params.slug || '');
+    const store = readServerStore();
+    const idx = store.published.findIndex((p) => p.slug === slug);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Published site not found.' });
+      return;
+    }
+
+    const existing = store.published[idx];
+    const authCheck = await canModifyOwnedSite(req, existing);
+    if (!authCheck.allowed) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    if (!existing.customDomain) {
+      res.status(400).json({ error: 'Bind a custom domain first before verifying DNS.' });
+      return;
+    }
+
+    const domain = existing.customDomain;
+    const token = existing.customDomainToken || '';
+    let txtMatched = false;
+    let cnameFound: string[] = [];
+
+    try {
+      const txtRecords = await dns.resolveTxt(`_forma-verify.${domain}`);
+      txtMatched = txtRecords.some((chunks) => chunks.join('').includes(token));
+    } catch {
+      // Fallback check on apex domain TXT
+      try {
+        const apexTxt = await dns.resolveTxt(domain);
+        txtMatched = apexTxt.some((chunks) => chunks.join('').includes(token));
+      } catch {
+        txtMatched = false;
+      }
+    }
+
+    try {
+      cnameFound = await dns.resolveCname(domain);
+    } catch {
+      cnameFound = [];
+    }
+
+    const verified = txtMatched;
+    store.published[idx] = {
+      ...existing,
+      customDomainVerified: verified,
+    };
+    writeServerStore(store);
+
+    res.json({
+      verified,
+      domain,
+      cnameFound,
+      txtMatched,
+      published: store.published[idx],
+      message: verified
+        ? `DNS verified! ${domain} now serves your site.`
+        : `Verification TXT record "${token}" was not found yet at _forma-verify.${domain}. DNS propagation can take a few minutes.`,
     });
   });
 
@@ -807,6 +1369,22 @@ Live platform facts:
       platformFeesCents: targetApp.platformFeesCents + split.platformFeeCents,
     };
     store.transactions = [tx, ...store.transactions].slice(0, 200);
+
+    await Promise.all([
+      dispatchTransactionalEmail(store, {
+        toEmail: tx.buyerEmail,
+        subject: `Receipt & Unlock Link for ${targetApp.name} (${tx.reference})`,
+        text: `Thanks ${tx.buyerName}! Your order for ${targetApp.name} (${formatCents(tx.grossCents)}) succeeded.\nUnlock URL: /${targetApp.slug}?unlock=${unlockToken}`,
+        eventType: 'purchase_receipt',
+      }),
+      dispatchTransactionalEmail(store, {
+        toEmail: tx.creatorEmail,
+        subject: `New Sale: ${targetApp.name} (+${formatCents(tx.creatorShareCents)})`,
+        text: `Congrats ${tx.creatorName}! ${tx.buyerName} purchased ${targetApp.name}. Your ${100 - tx.platformFeePercent}% share (${formatCents(tx.creatorShareCents)}) is now available in your Wallet.`,
+        eventType: 'creator_sale',
+      }),
+    ]);
+
     writeServerStore(store);
 
     res.status(201).json({
@@ -840,43 +1418,17 @@ Live platform facts:
 
       if (verifyRes.ok && session.payment_status === 'paid') {
         const store = readServerStore();
-        const existing = store.transactions.find((t) => t.id === `stripe_${sessionId}`);
-        const appIdx = store.published.findIndex((p) => p.slug === slug);
-        if (appIdx >= 0) {
-          if (existing) {
-            res.redirect(`/${encodeURIComponent(slug)}?unlock=${encodeURIComponent(existing.unlockToken)}`);
-            return;
-          }
-          const targetApp = store.published[appIdx];
-          const split = calculateRevenueSplit(targetApp.priceCents, store.platform.feePercent);
-          const unlockToken = `tok_${crypto.randomBytes(12).toString('hex')}`;
-          const tx: SaleTransaction = {
-            id: `stripe_${sessionId}`,
-            reference: `PAY-${1001 + store.transactions.length}`,
-            slug: targetApp.slug,
-            appName: targetApp.name,
-            creatorName: targetApp.creatorName,
-            creatorEmail: targetApp.creatorEmail,
-            buyerName: session.metadata?.buyerName || 'Customer',
-            buyerEmail: session.metadata?.buyerEmail || 'customer@example.com',
-            grossCents: split.grossCents,
-            creatorShareCents: split.creatorShareCents,
-            platformFeeCents: split.platformFeeCents,
-            platformFeePercent: split.platformFeePercent,
-            mode: 'stripe',
-            unlockToken,
-            createdAt: new Date().toISOString(),
-          };
-          store.published[appIdx] = {
-            ...targetApp,
-            salesCount: targetApp.salesCount + 1,
-            grossRevenueCents: targetApp.grossRevenueCents + split.grossCents,
-            creatorEarningsCents: targetApp.creatorEarningsCents + split.creatorShareCents,
-            platformFeesCents: targetApp.platformFeesCents + split.platformFeeCents,
-          };
-          store.transactions = [tx, ...store.transactions].slice(0, 200);
-          writeServerStore(store);
-          res.redirect(`/${encodeURIComponent(slug)}?unlock=${encodeURIComponent(unlockToken)}`);
+        const recorded = await recordPaidStripePurchase({
+          store,
+          sessionId,
+          slug,
+          buyerName: session.metadata?.buyerName || 'Customer',
+          buyerEmail: session.metadata?.buyerEmail || 'customer@example.com',
+        });
+        if (recorded) {
+          res.redirect(
+            `/${encodeURIComponent(slug)}?unlock=${encodeURIComponent(recorded.tx.unlockToken)}`,
+          );
           return;
         }
       }
@@ -928,7 +1480,7 @@ Live platform facts:
     });
   });
 
-  app.post('/api/payouts', (req, res) => {
+  app.post('/api/payouts', async (req, res) => {
     const creatorEmail = typeof req.body?.creatorEmail === 'string' ? req.body.creatorEmail.trim() : '';
     const payoutMethod = typeof req.body?.payoutMethod === 'string' ? req.body.payoutMethod.trim() : '';
     const amountCents = Math.round(Number(req.body?.amountCents) || 0);
@@ -964,6 +1516,12 @@ Live platform facts:
     };
 
     store.payouts = [payout, ...store.payouts].slice(0, 100);
+    await dispatchTransactionalEmail(store, {
+      toEmail: creatorEmail,
+      subject: `Payout Processed: ${formatCents(amountCents)} (${payout.reference})`,
+      text: `Hi ${summary.displayName}, your payout of ${formatCents(amountCents)} via ${payoutMethod} is complete (Ref: ${payout.reference}).`,
+      eventType: 'payout_completed',
+    });
     writeServerStore(store);
     res.status(201).json({ payout });
   });
@@ -1136,7 +1694,7 @@ Live platform facts:
     res.json({ ok: true });
   });
 
-  app.post('/api/wallet/withdraw', (req, res) => {
+  app.post('/api/wallet/withdraw', async (req, res) => {
     const userEmail = typeof req.body?.userEmail === 'string' ? req.body.userEmail.trim() : '';
     const cardId = typeof req.body?.cardId === 'string' ? req.body.cardId.trim() : '';
     const customMethod = typeof req.body?.payoutMethod === 'string' ? req.body.payoutMethod.trim() : '';
@@ -1190,6 +1748,12 @@ Live platform facts:
     };
 
     store.payouts = [payout, ...store.payouts].slice(0, 100);
+    await dispatchTransactionalEmail(store, {
+      toEmail: userEmail,
+      subject: `Wallet Withdrawal Confirmed: ${formatCents(amountCents)} (${payout.reference})`,
+      text: `Hi ${wallet.displayName}, ${formatCents(amountCents)} was sent to ${resolvedMethod} (Ref: ${payout.reference}).`,
+      eventType: 'payout_completed',
+    });
     writeServerStore(store);
 
     const updatedWallet = computeUserWalletSummary({
@@ -1200,6 +1764,56 @@ Live platform facts:
     });
 
     res.status(201).json({ payout, wallet: updatedWallet });
+  });
+
+  // --- Email Notifications & Preferences API ---
+  app.get('/api/notifications', (req, res) => {
+    const store = readServerStore();
+    const rawEmail = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const notifications = rawEmail
+      ? store.notifications.filter((n) => n.toEmail.toLowerCase() === rawEmail)
+      : store.notifications;
+    const prefsKey = rawEmail || store.platform.ownerEmail.toLowerCase();
+    const prefs: NotificationPreferences =
+      store.notificationPrefs[prefsKey] ?? { ...DEFAULT_NOTIFICATION_PREFS };
+
+    res.json({
+      notifications: notifications.slice(0, 50),
+      prefs,
+      email: rawEmail || store.platform.ownerEmail,
+      resendConfigured: Boolean(getResendConfig().apiKey),
+    });
+  });
+
+  app.patch('/api/notifications/preferences', (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Valid email address is required.' });
+      return;
+    }
+
+    const store = readServerStore();
+    const current = store.notificationPrefs[email] ?? { ...DEFAULT_NOTIFICATION_PREFS };
+    const nextPrefs: NotificationPreferences = {
+      salesAlerts:
+        typeof req.body?.salesAlerts === 'boolean' ? req.body.salesAlerts : current.salesAlerts,
+      purchaseReceipts:
+        typeof req.body?.purchaseReceipts === 'boolean'
+          ? req.body.purchaseReceipts
+          : current.purchaseReceipts,
+      supportUpdates:
+        typeof req.body?.supportUpdates === 'boolean'
+          ? req.body.supportUpdates
+          : current.supportUpdates,
+      payoutReceipts:
+        typeof req.body?.payoutReceipts === 'boolean'
+          ? req.body.payoutReceipts
+          : current.payoutReceipts,
+    };
+
+    store.notificationPrefs[email] = nextPrefs;
+    writeServerStore(store);
+    res.json({ email, prefs: nextPrefs });
   });
 
   // --- Platform Owner Fee Settings (Server-Protected) ---
@@ -1317,11 +1931,44 @@ Live platform facts:
       }
     }
 
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const nextDailyViews: Record<string, number> = { ...(appItem.dailyViews ?? {}) };
+    nextDailyViews[todayIso] = (Number(nextDailyViews[todayIso]) || 0) + 1;
+
     store.published[foundIdx] = {
       ...appItem,
       views: appItem.views + 1,
+      dailyViews: nextDailyViews,
     };
     writeServerStore(store);
+
+    const safeTitle = escapeHtmlText(appItem.name);
+    const safeDesc = escapeHtmlText(
+      appItem.summary || `Interactive ${appItem.target === 'mobile' ? 'mobile' : 'web'} app built with Forma Studio.`,
+    );
+    const jsonLd = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: appItem.name,
+      description: appItem.summary || `Built with Forma Studio`,
+      applicationCategory: 'WebApplication',
+      offers: {
+        '@type': 'Offer',
+        price: (appItem.priceCents / 100).toFixed(2),
+        priceCurrency: 'USD',
+      },
+    }).replace(/</g, '\\u003c');
+
+    const origin = resolveRequestOrigin(req);
+    const ogImageUrl = `${origin}/api/og/${encodeURIComponent(appItem.slug)}.svg`;
+    const seoTags = `\n<meta name="description" content="${safeDesc}" />\n<meta property="og:type" content="website" />\n<meta property="og:site_name" content="Forma Studio" />\n<meta property="og:title" content="${safeTitle}" />\n<meta property="og:description" content="${safeDesc}" />\n<meta property="og:image" content="${ogImageUrl}" />\n<meta name="twitter:card" content="summary_large_image" />\n<meta name="twitter:title" content="${safeTitle}" />\n<meta name="twitter:description" content="${safeDesc}" />\n<meta name="twitter:image" content="${ogImageUrl}" />\n<script type="application/ld+json">${jsonLd}</script>\n`;
+
+    const rawHtml = stripVisualEditorArtifacts(appItem.html);
+    const htmlWithSeo = /<\/head>/i.test(rawHtml)
+      ? rawHtml.replace(/<\/head>/i, `${seoTags}</head>`)
+      : /<head\b[^>]*>/i.test(rawHtml)
+        ? rawHtml.replace(/(<head\b[^>]*>)/i, `$1${seoTags}`)
+        : rawHtml;
 
     res.setHeader(
       'Content-Security-Policy',
@@ -1329,8 +1976,92 @@ Live platform facts:
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(appItem.html);
+    res.send(htmlWithSeo);
   }
+
+  // --- Custom Domain Host-Header Routing ---
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || (req.path !== '/' && req.path !== '')) {
+      next();
+      return;
+    }
+    const host = normalizeCustomDomain(req.get('host') || '');
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app')) {
+      next();
+      return;
+    }
+    const store = readServerStore();
+    const mapped = store.published.find((p) => p.customDomain === host);
+    if (!mapped) {
+      next();
+      return;
+    }
+    servePublishedApp(req, res, mapped.slug, true);
+  });
+
+  // --- Dynamic SEO: robots.txt, sitemap.xml & OG Banner SVG ---
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`);
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    const store = readServerStore();
+    const urls = [
+      { loc: `${origin}/`, lastmod: new Date().toISOString(), priority: '1.0' },
+      ...store.published.map((item) => ({
+        loc: `${origin}/${encodeURIComponent(item.slug)}`,
+        lastmod: item.publishedAt || new Date().toISOString(),
+        priority: '0.8',
+      })),
+    ];
+    const body = urls
+      .map(
+        (u) =>
+          `  <url>\n    <loc>${escapeHtmlText(u.loc)}</loc>\n    <lastmod>${escapeHtmlText(u.lastmod)}</lastmod>\n    <priority>${u.priority}</priority>\n  </url>`,
+      )
+      .join('\n');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>`);
+  });
+
+  app.get('/api/og/:slug.svg', (req, res) => {
+    const raw = (req.params.slug || '').replace(/\.svg$/i, '');
+    const slug = sanitizeSlug(raw);
+    const store = readServerStore();
+    const found = store.published.find((p) => p.slug === slug);
+    const title = escapeHtmlText(found ? found.name : 'Forma Studio');
+    const summary = escapeHtmlText(
+      found
+        ? found.summary || `Built with Forma Studio by ${found.creatorName}`
+        : 'AI Web & Mobile App Builder & Creator Marketplace',
+    ).slice(0, 90);
+    const badge = found
+      ? escapeHtmlText(`${found.target === 'mobile' ? 'Mobile App' : 'Web App'} • ${found.priceCents > 0 ? formatCents(found.priceCents) : 'Free'}`)
+      : 'Forma Studio';
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1040" cy="120" r="240" fill="#2563eb" opacity="0.18"/>
+  <rect x="80" y="78" width="44" height="44" rx="10" fill="#2563eb"/>
+  <text x="140" y="109" fill="#e2e8f0" font-family="system-ui,-apple-system,sans-serif" font-size="24" font-weight="700">Forma Studio</text>
+  <text x="80" y="210" fill="#60a5fa" font-family="system-ui,-apple-system,sans-serif" font-size="22" font-weight="600">${badge}</text>
+  <text x="80" y="290" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="56" font-weight="800">${title}</text>
+  <text x="80" y="360" fill="#cbd5e1" font-family="system-ui,-apple-system,sans-serif" font-size="26">${summary}</text>
+  <text x="80" y="540" fill="#94a3b8" font-family="system-ui,-apple-system,sans-serif" font-size="22">/${escapeHtmlText(slug)}</text>
+</svg>`;
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(svg);
+  });
 
   app.get('/p/:slug', (req, res) => {
     servePublishedApp(req, res, req.params.slug || '', true);
@@ -1383,7 +2114,30 @@ Live platform facts:
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: [
+        {
+          name: 'disable-hmr-client-ws',
+          enforce: 'post',
+          transform(code, id) {
+            if (id.includes('vite/dist/client/client.mjs')) {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR WebSocket disabled in proxied middleware mode */',
+                )
+                .replace(
+                  'this.transport.send(payload).catch((err) => {',
+                  'Promise.resolve().catch((err) => {',
+                );
+            }
+          },
+        },
+      ],
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

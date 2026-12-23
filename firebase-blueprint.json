@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated account profile owned by a single user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserProject": {
+      "title": "Studio Project",
+      "description": "A user-owned web or mobile app project synced to the cloud.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "target": {
+          "type": "string",
+          "enum": ["web", "mobile"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "screens": {
+          "type": "number"
+        },
+        "html": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "target", "description", "screens", "html", "createdAt", "updatedAt"]
+    },
+    "PublishedSite": {
+      "title": "Published Site Metadata",
+      "description": "Publicly readable catalog metadata for a published website or app (no private PII).",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "target": {
+          "type": "string",
+          "enum": ["web", "mobile"]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "creatorName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "priceCents": {
+          "type": "number"
+        },
+        "views": {
+          "type": "number"
+        },
+        "salesCount": {
+          "type": "number"
+        },
+        "customDomain": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "avgRating": {
+          "type": "number"
+        },
+        "reviewsCount": {
+          "type": "number"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "slug",
+        "ownerId",
+        "projectId",
+        "name",
+        "target",
+        "summary",
+        "creatorName",
+        "priceCents",
+        "views",
+        "salesCount",
+        "publishedAt",
+        "updatedAt"
+      ]
+    },
+    "PayoutCardMeta": {
+      "title": "Masked Payout Card",
+      "description": "Private masked card reference owned by a single user (last 4 digits only).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "holderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "brand": {
+          "type": "string",
+          "enum": ["Visa", "Mastercard", "Amex", "Card"]
+        },
+        "last4": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "expiryMonth": {
+          "type": "string",
+          "maxLength": 2,
+          "pattern": "^[0-9]{2}$"
+        },
+        "expiryYear": {
+          "type": "string",
+          "maxLength": 4,
+          "pattern": "^[0-9]{2,4}$"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "holderName",
+        "brand",
+        "last4",
+        "expiryMonth",
+        "expiryYear",
+        "isDefault",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketplaceReview": {
+      "title": "Marketplace Review",
+      "description": "Public review and star rating for a published marketplace site.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "rating": {
+          "type": "number"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 400
+        },
+        "verifiedBuyer": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "authorId",
+        "reviewerName",
+        "rating",
+        "comment",
+        "verifiedBuyer",
+        "createdAt"
+      ]
+    },
+    "NotificationPreference": {
+      "title": "Notification Preferences",
+      "description": "Per-user email notification opt-in flags.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "salesAlerts": {
+          "type": "boolean"
+        },
+        "purchaseReceipts": {
+          "type": "boolean"
+        },
+        "supportUpdates": {
+          "type": "boolean"
+        },
+        "payoutReceipts": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "salesAlerts",
+        "purchaseReceipts",
+        "supportUpdates",
+        "payoutReceipts",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile and theme preference."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/UserProject" },
+      "description": "Private cloud-synced Studio projects belonging strictly to userId."
+    },
+    "/users/{userId}/payoutCards/{cardId}": {
+      "schema": { "$ref": "#/entities/PayoutCardMeta" },
+      "description": "Private masked payout cards owned strictly by userId."
+    },
+    "/users/{userId}/notificationPrefs/{prefId}": {
+      "schema": { "$ref": "#/entities/NotificationPreference" },
+      "description": "Private user email notification preferences owned strictly by userId."
+    },
+    "/publishedSites/{slug}": {
+      "schema": { "$ref": "#/entities/PublishedSite" },
+      "description": "Public catalog metadata for published websites and apps with zero private email PII."
+    },
+    "/publishedSites/{slug}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/MarketplaceReview" },
+      "description": "Public user ratings and review comments scoped to a published site."
+    }
+  }
+}

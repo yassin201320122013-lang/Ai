@@ -25,6 +25,8 @@ export interface AppVersion {
   verified?: boolean;
   repairApplied?: boolean;
   architectureNotes?: string;
+  designPalette?: string;
+  suggestedUpgrades?: string[];
 }
 
 export interface StudioProject {
@@ -55,6 +57,7 @@ export interface GenerateAppRequest {
   currentHtml?: string;
   projectName?: string;
   mode?: BuilderMode;
+  referenceImageDataUrl?: string;
 }
 
 export interface GenerateAppResponse {
@@ -64,6 +67,8 @@ export interface GenerateAppResponse {
   html: string;
   requirements: RequirementSpecItem[];
   architectureNotes?: string;
+  designPalette?: string;
+  suggestedUpgrades?: string[];
   verified: boolean;
   repairApplied: boolean;
   builderMode: BuilderMode;
@@ -78,6 +83,7 @@ export interface BuilderStreamEvent {
   labelEn?: string;
   requirements?: RequirementSpecItem[];
   architectureNotes?: string;
+  designPalette?: string;
   result?: GenerateAppResponse;
   error?: string;
 }
@@ -128,6 +134,49 @@ export interface PublishedApp {
   grossRevenueCents: number;
   creatorEarningsCents: number;
   platformFeesCents: number;
+  dailyViews?: Record<string, number>;
+  ownerUid?: string;
+  avgRating?: number;
+  reviewsCount?: number;
+  customDomain?: string;
+  customDomainVerified?: boolean;
+  customDomainToken?: string;
+}
+
+export interface MarketplaceReview {
+  id: string;
+  slug: string;
+  reviewerName: string;
+  reviewerEmail?: string;
+  rating: number;
+  comment: string;
+  verifiedBuyer?: boolean;
+  createdAt: string;
+}
+
+export type NotificationEventType =
+  | 'purchase_receipt'
+  | 'creator_sale'
+  | 'ticket_created'
+  | 'ticket_updated'
+  | 'payout_completed';
+
+export interface EmailNotificationRecord {
+  id: string;
+  toEmail: string;
+  subject: string;
+  bodyPreview: string;
+  eventType: NotificationEventType;
+  deliveryMode: 'resend' | 'sandbox_log';
+  status: 'sent' | 'logged' | 'failed';
+  createdAt: string;
+}
+
+export interface NotificationPreferences {
+  salesAlerts: boolean;
+  purchaseReceipts: boolean;
+  supportUpdates: boolean;
+  payoutReceipts: boolean;
 }
 
 export interface SaleTransaction {

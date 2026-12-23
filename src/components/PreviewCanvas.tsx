@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   Globe,
   Laptop,
+  MousePointerClick,
   RotateCw,
   ShieldCheck,
   Smartphone,
@@ -16,8 +17,27 @@ import type {
   WorkspaceView,
 } from '../types/studio';
 import { computeCodeStats, getViewportSpec } from '../utils/studioLogic';
+import {
+  injectVisualEditorOverlay,
+  stripVisualEditorArtifacts,
+  type VisualElementSelection,
+} from '../utils/visualEditLogic';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { SiteLang } from './WebsiteHome';
+
+function cssColorToHex(color: string, fallback = '#0f172a'): string {
+  const trimmed = color.trim().toLowerCase();
+  if (!trimmed || trimmed === 'transparent') return fallback;
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/i);
+  if (!match) return fallback;
+  if (match[4] !== undefined && Number(match[4]) === 0) return fallback;
+  const toHex = (n: string) =>
+    Math.min(255, Math.max(0, Number(n) || 0))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(match[1])}${toHex(match[2])}${toHex(match[3])}`;
+}
 
 interface PreviewCanvasProps {
   lang: SiteLang;
@@ -29,6 +49,7 @@ interface PreviewCanvasProps {
   onViewModeChange: (mode: WorkspaceView) => void;
   onViewportChange: (viewport: DeviceViewport) => void;
   onCodeChange: (html: string) => void;
+  onVisualEditCommit?: (html: string, summary: string) => void;
   onOpenTemplates: (filter: AppTarget | 'all') => void;
   onOpenPublished: () => void;
   onUseQuickPrompt: () => void;
@@ -44,18 +65,82 @@ export function PreviewCanvas({
   onViewModeChange,
   onViewportChange,
   onCodeChange,
+  onVisualEditCommit,
   onOpenTemplates,
   onOpenPublished,
   onUseQuickPrompt,
 }: PreviewCanvasProps) {
   const [copied, setCopied] = useState(false);
   const [reloadSeed, setReloadSeed] = useState(0);
+  const [visualEditMode, setVisualEditMode] = useState(false);
+  const [selectedEl, setSelectedEl] = useState<VisualElementSelection | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editColor, setEditColor] = useState('#0f172a');
+  const [editBgColor, setEditBgColor] = useState('#ffffff');
+  const [justAppliedVisual, setJustAppliedVisual] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const isAr = lang === 'ar';
   const stats = computeCodeStats(project.html);
   const viewportSpec = getViewportSpec(viewport);
   const hasHtml = project.html.trim().length > 0;
   const latestVersion = project.versions[0];
+
+  useEffect(() => {
+    setSelectedEl(null);
+    setVisualEditMode(false);
+  }, [project.id]);
+
+  useEffect(() => {
+    if (!visualEditMode) return;
+    const onMessage = (ev: MessageEvent) => {
+      if (!ev.data || ev.data.source !== 'forma-visual-editor') return;
+      if (ev.data.type === 'select' && typeof ev.data.editId === 'string') {
+        const selection: VisualElementSelection = {
+          editId: ev.data.editId,
+          tagName: String(ev.data.tagName || 'TEXT'),
+          text: String(ev.data.text || ''),
+          color: cssColorToHex(String(ev.data.color || ''), '#0f172a'),
+          backgroundColor: cssColorToHex(String(ev.data.backgroundColor || ''), '#ffffff'),
+        };
+        setSelectedEl(selection);
+        setEditText(selection.text);
+        setEditColor(selection.color);
+        setEditBgColor(selection.backgroundColor);
+      } else if (ev.data.type === 'html-sync' && typeof ev.data.html === 'string') {
+        const clean = stripVisualEditorArtifacts(ev.data.html);
+        if (onVisualEditCommit) {
+          onVisualEditCommit(
+            clean,
+            isAr ? 'تعديل بصري مباشر' : 'Visual inline edit',
+          );
+        } else {
+          onCodeChange(clean);
+        }
+        setJustAppliedVisual(true);
+        window.setTimeout(() => setJustAppliedVisual(false), 1600);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [visualEditMode, isAr, onCodeChange, onVisualEditCommit]);
+
+  const handleApplyVisualEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEl || !iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage(
+      {
+        source: 'forma-studio-host',
+        type: 'apply',
+        editId: selectedEl.editId,
+        text: editText,
+        color: editColor,
+        backgroundColor:
+          editBgColor !== selectedEl.backgroundColor ? editBgColor : undefined,
+      },
+      '*',
+    );
+  };
 
   const handleCopyCode = async () => {
     if (!hasHtml) return;
@@ -79,15 +164,15 @@ export function PreviewCanvas({
     <section
       dir={isAr ? 'rtl' : 'ltr'}
       aria-label="Workspace canvas"
-      className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-50"
+      className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-50 dark:bg-slate-950"
     >
       {/* Workspace Toolbar */}
-      <div className="bg-white border-b border-slate-200 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
-          <h1 className="font-display text-sm font-semibold text-slate-900 truncate">
+          <h1 dir="auto" className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
             {project.name}
           </h1>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             <span>
               {project.target === 'mobile'
                 ? isAr
@@ -131,7 +216,7 @@ export function PreviewCanvas({
           <div
             role="group"
             aria-label="Canvas view mode"
-            className="inline-flex items-center gap-0.5 p-1 bg-slate-100 rounded-lg"
+            className="inline-flex items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
           >
             {(['preview', 'code', 'split'] as const).map((mode) => (
               <button
@@ -143,8 +228,8 @@ export function PreviewCanvas({
                   mode === 'split' ? 'hidden md:inline-flex' : 'inline-flex'
                 } px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === mode
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {modeLabels[mode]}
@@ -157,7 +242,7 @@ export function PreviewCanvas({
             <div
               role="group"
               aria-label="Device frame size"
-              className="inline-flex items-center gap-0.5 p-1 bg-slate-100 rounded-lg"
+              className="inline-flex items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
             >
               <button
                 type="button"
@@ -166,8 +251,8 @@ export function PreviewCanvas({
                 aria-pressed={viewport === 'desktop'}
                 className={`p-1.5 rounded-md transition-colors ${
                   viewport === 'desktop'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Laptop className="w-4 h-4" aria-hidden="true" />
@@ -179,8 +264,8 @@ export function PreviewCanvas({
                 aria-pressed={viewport === 'tablet'}
                 className={`p-1.5 rounded-md transition-colors ${
                   viewport === 'tablet'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Tablet className="w-4 h-4" aria-hidden="true" />
@@ -192,8 +277,8 @@ export function PreviewCanvas({
                 aria-pressed={viewport === 'mobile'}
                 className={`p-1.5 rounded-md transition-colors ${
                   viewport === 'mobile'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Smartphone className="w-4 h-4" aria-hidden="true" />
@@ -201,12 +286,32 @@ export function PreviewCanvas({
             </div>
           )}
 
+          {showPreview && (
+            <button
+              type="button"
+              onClick={() => {
+                setVisualEditMode((prev) => !prev);
+                setSelectedEl(null);
+              }}
+              disabled={!hasHtml || isGenerating}
+              aria-pressed={visualEditMode}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                visualEditMode
+                  ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                  : 'text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+            >
+              <MousePointerClick className="w-3.5 h-3.5" aria-hidden="true" />
+              {isAr ? 'تعديل مباشر' : 'Visual Edit'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setReloadSeed((s) => s + 1)}
             disabled={!hasHtml}
             aria-label={isAr ? 'إعادة تحميل المعاينة' : 'Reload preview'}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
             {isAr ? 'إعادة' : 'Reload'}
@@ -216,7 +321,7 @@ export function PreviewCanvas({
             type="button"
             onClick={handleCopyCode}
             disabled={!hasHtml}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             {copied ? (
               <>
@@ -235,15 +340,77 @@ export function PreviewCanvas({
             type="button"
             onClick={onOpenPublished}
             disabled={!hasHtml}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
-            <Globe className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+            <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             {isAr ? 'نشر الرابط' : 'Publish'}
           </button>
 
           <PWAInstallButton />
         </div>
       </div>
+
+      {/* Inline Visual Direct Editor Bar */}
+      {showPreview && visualEditMode && hasHtml && (
+        <div
+          data-testid="visual-edit-bar"
+          className="bg-emerald-50/90 dark:bg-emerald-950/50 border-b border-emerald-200 dark:border-emerald-800 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0"
+        >
+          {!selectedEl ? (
+            <div className="text-xs font-medium text-emerald-900 dark:text-emerald-200">
+              {isAr
+                ? 'وضع التعديل المباشر مفعّل — اضغط على أي عنوان، نص، أو زر داخل المعاينة لتعديله فوراً.'
+                : 'Visual Edit active — click any heading, paragraph, link, or button inside the preview to edit it directly.'}
+            </div>
+          ) : (
+            <form
+              onSubmit={handleApplyVisualEdit}
+              className="flex flex-wrap items-center gap-2.5 w-full"
+            >
+              <span className="font-mono text-[11px] font-bold text-emerald-800 dark:text-emerald-300 shrink-0">
+                &lt;{selectedEl.tagName.toLowerCase()}&gt;
+              </span>
+              <input
+                type="text"
+                aria-label={isAr ? 'تعديل النص' : 'Edit text'}
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+              />
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                <span>{isAr ? 'اللون' : 'Text'}</span>
+                <input
+                  type="color"
+                  value={editColor}
+                  onChange={(e) => setEditColor(e.target.value)}
+                  className="w-7 h-7 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                <span>{isAr ? 'الخلفية' : 'Bg'}</span>
+                <input
+                  type="color"
+                  value={editBgColor}
+                  onChange={(e) => setEditBgColor(e.target.value)}
+                  className="w-7 h-7 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer"
+                />
+              </label>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+              >
+                {justAppliedVisual
+                  ? isAr
+                    ? 'تم الحفظ'
+                    : 'Saved'
+                  : isAr
+                    ? 'تطبيق وحفظ'
+                    : 'Apply & Save'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
 
       {/* Main Viewport Area */}
       <div
@@ -254,8 +421,8 @@ export function PreviewCanvas({
         {showPreview && (
           <div className="h-full min-h-[420px] lg:min-h-0 flex flex-col items-center justify-center overflow-hidden">
             {!hasHtml ? (
-              <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
-                <h2 className="font-display text-lg font-semibold text-slate-900">
+              <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-4">
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                   {project.target === 'mobile'
                     ? isAr
                       ? 'جاهز لبناء تطبيق الموبايل الخاص بك'
@@ -264,7 +431,7 @@ export function PreviewCanvas({
                       ? 'جاهز لبناء موقعك وتطبيق الويب'
                       : 'Ready to build your web app'}
                 </h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {isAr
                     ? 'اكتب كل تفاصيل ومتطلبات مشروعك في اللوحة الجانبية ليقوم الذكاء الاصطناعي ببنائها وتدقيقها حرفياً.'
                     : 'Describe every feature and interaction in the builder panel, or start from a curated template.'}
@@ -280,7 +447,7 @@ export function PreviewCanvas({
                   <button
                     type="button"
                     onClick={onUseQuickPrompt}
-                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
                   >
                     {isAr ? 'تعبئة فكرة جاهزة' : 'Fill Starter Prompt'}
                   </button>
@@ -317,19 +484,26 @@ export function PreviewCanvas({
                   )}
 
                   <iframe
-                    key={`${project.id}-${reloadSeed}`}
+                    ref={iframeRef}
+                    key={`${project.id}-${reloadSeed}-${visualEditMode ? 'edit' : 'view'}`}
                     title={`Live preview of ${project.name}`}
-                    srcDoc={project.html}
+                    srcDoc={
+                      visualEditMode
+                        ? injectVisualEditorOverlay(project.html)
+                        : project.html
+                    }
                     sandbox="allow-scripts allow-forms allow-modals"
                     className="w-full flex-1 min-h-0 bg-white border-0"
                   />
                 </div>
 
                 <div
-                  dir="ltr"
+                  dir={isAr ? 'rtl' : 'ltr'}
                   className="mt-2.5 text-xs text-slate-500 tabular-nums shrink-0"
                 >
-                  {viewportSpec.label} · {viewportSpec.dimensionsLabel}
+                  {isAr
+                    ? `${viewport === 'mobile' ? 'موبايل' : viewport === 'tablet' ? 'تابلت' : 'سطح المكتب'} · ${viewport === 'desktop' ? 'عرض مرن 100%' : viewportSpec.dimensionsLabel}`
+                    : `${viewportSpec.label} · ${viewportSpec.dimensionsLabel}`}
                 </div>
               </div>
             )}

@@ -1,6 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#0F172A"/>
-  <rect x="96" y="112" width="320" height="68" rx="18" fill="#2563EB"/>
-  <rect x="96" y="216" width="224" height="68" rx="18" fill="#FFFFFF"/>
-  <rect x="96" y="320" width="128" height="80" rx="18" fill="#60A5FA"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0B1224"/>
+    </linearGradient>
+    <linearGradient id="blueGrad" x1="150" y1="120" x2="365" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="150" y1="120" x2="370" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Back glass layer -->
+  <path d="M168 128C168 112.536 180.536 100 196 100H332C347.464 100 360 112.536 360 128V154C360 169.464 347.464 182 332 182H248V240H310C325.464 240 338 252.536 338 268V292C338 307.464 325.464 320 310 320H248V384C248 399.464 235.464 412 220 412H196C180.536 412 168 399.464 168 384V128Z" fill="url(#blueGrad)" fill-opacity="0.38" stroke="#60A5FA" stroke-opacity="0.45" stroke-width="3"/>
+  <!-- Front top bar -->
+  <path d="M148 164C148 139.699 167.699 120 192 120H344C359.464 120 372 132.536 372 148V172C372 187.464 359.464 200 344 200H234V360C234 375.464 221.464 388 206 388H176C160.536 388 148 375.464 148 360V164Z" fill="url(#cyanGrad)"/>
+  <!-- Overlapping bottom accent stroke -->
+  <path d="M168 292C168 263.281 191.281 240 220 240H298C313.464 240 326 252.536 326 268V282C326 297.464 313.464 310 298 310H234V360C234 375.464 221.464 388 206 388H196C180.536 388 168 375.464 168 360V292Z" fill="url(#blueGrad)" stroke="#93C5FD" stroke-opacity="0.5" stroke-width="2"/>
 </svg>

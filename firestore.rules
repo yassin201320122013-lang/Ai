@@ -1,0 +1,285 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'theme', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 400))
+        && (!('theme' in data) || (data.theme in ['light', 'dark']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProject(data, userId, projectId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'target', 'description', 'screens', 'html', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'target', 'description', 'screens', 'html', 'createdAt', 'updatedAt'])
+        && data.id == projectId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.target in ['web', 'mobile']
+        && data.description is string && data.description.size() <= 300
+        && data.screens is number && data.screens >= 1 && data.screens <= 50
+        && data.html is string && data.html.size() <= 400000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayoutCard(data, userId, cardId) {
+      return data.keys().hasAll(['id', 'ownerId', 'holderName', 'brand', 'last4', 'expiryMonth', 'expiryYear', 'isDefault', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'holderName', 'brand', 'last4', 'expiryMonth', 'expiryYear', 'isDefault', 'createdAt', 'updatedAt'])
+        && data.id == cardId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.holderName is string && data.holderName.size() >= 2 && data.holderName.size() <= 80
+        && data.brand in ['Visa', 'Mastercard', 'Amex', 'Card']
+        && data.last4 is string && data.last4.size() == 4 && data.last4.matches('^[0-9]{4}$')
+        && data.expiryMonth is string && data.expiryMonth.size() == 2 && data.expiryMonth.matches('^[0-9]{2}$')
+        && data.expiryYear is string && data.expiryYear.size() >= 2 && data.expiryYear.size() <= 4 && data.expiryYear.matches('^[0-9]{2,4}$')
+        && data.isDefault is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublishedSite(data, slug) {
+      return data.keys().hasAll(['slug', 'ownerId', 'projectId', 'name', 'target', 'summary', 'creatorName', 'priceCents', 'views', 'salesCount', 'publishedAt', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'ownerId', 'projectId', 'name', 'target', 'summary', 'creatorName', 'priceCents', 'views', 'salesCount', 'customDomain', 'avgRating', 'reviewsCount', 'publishedAt', 'updatedAt'])
+        && data.slug == slug
+        && isValidSlug(data.slug)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isValidId(data.projectId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.target in ['web', 'mobile']
+        && data.summary is string && data.summary.size() <= 240
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60
+        && data.priceCents is number && data.priceCents >= 0 && data.priceCents <= 99900
+        && data.views is number && data.views >= 0 && data.views <= 100000000
+        && data.salesCount is number && data.salesCount >= 0 && data.salesCount <= 10000000
+        && (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120))
+        && (!('avgRating' in data) || (data.avgRating is number && data.avgRating >= 0 && data.avgRating <= 5))
+        && (!('reviewsCount' in data) || (data.reviewsCount is number && data.reviewsCount >= 0 && data.reviewsCount <= 1000000))
+        && data.publishedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationPrefs(data, userId) {
+      return data.keys().hasAll(['ownerId', 'salesAlerts', 'purchaseReceipts', 'supportUpdates', 'payoutReceipts', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'salesAlerts', 'purchaseReceipts', 'supportUpdates', 'payoutReceipts', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.salesAlerts is bool
+        && data.purchaseReceipts is bool
+        && data.supportUpdates is bool
+        && data.payoutReceipts is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketplaceReview(data, slug, reviewId) {
+      return data.keys().hasAll(['id', 'slug', 'authorId', 'reviewerName', 'rating', 'comment', 'verifiedBuyer', 'createdAt'])
+        && data.keys().hasOnly(['id', 'slug', 'authorId', 'reviewerName', 'rating', 'comment', 'verifiedBuyer', 'createdAt'])
+        && data.id == reviewId
+        && isValidId(data.id)
+        && data.slug == slug
+        && isValidSlug(data.slug)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.reviewerName is string && data.reviewerName.size() >= 2 && data.reviewerName.size() <= 60
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 4 && data.comment.size() <= 400
+        && data.verifiedBuyer is bool
+        && data.createdAt is timestamp;
+    }
+
+    // Private User Profile (strictly owner-only for PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'theme', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Cloud-synced Studio Projects (strictly owned by parent userId)
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidUserProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidUserProject(incoming(), userId, projectId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'target', 'description', 'screens', 'html', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(projectId) && isOwner(userId);
+      }
+
+      // Masked Payout Cards (strictly owned by parent userId; last 4 digits only)
+      match /payoutCards/{cardId} {
+        allow get: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(cardId)
+          && isOwner(userId)
+          && isValidPayoutCard(incoming(), userId, cardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(cardId)
+          && isOwner(userId)
+          && isValidPayoutCard(incoming(), userId, cardId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().last4 == existing().last4
+          && incoming().brand == existing().brand
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['holderName', 'isDefault', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(cardId) && isOwner(userId);
+      }
+
+      // Email Notification Preferences (strictly owned by parent userId)
+      match /notificationPrefs/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(prefId)
+          && isOwner(userId)
+          && isValidNotificationPrefs(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(prefId)
+          && isOwner(userId)
+          && isValidNotificationPrefs(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['salesAlerts', 'purchaseReceipts', 'supportUpdates', 'payoutReceipts', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(prefId) && isOwner(userId);
+      }
+    }
+
+    // Public catalog of published sites (NO private emails or PII)
+    match /publishedSites/{slug} {
+      allow get: if isValidSlug(slug);
+      allow list: if resource.data.priceCents >= 0;
+      allow create: if isVerifiedUser()
+        && isValidSlug(slug)
+        && isValidPublishedSite(incoming(), slug)
+        && incoming().publishedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().views == 0
+        && incoming().salesCount == 0
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isVerifiedUser()
+        && isValidSlug(slug)
+        && existing().ownerId == request.auth.uid
+        && isValidPublishedSite(incoming(), slug)
+        && incoming().slug == existing().slug
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().publishedAt == existing().publishedAt
+        && incoming().views == existing().views
+        && incoming().salesCount == existing().salesCount
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'target', 'summary', 'creatorName', 'priceCents', 'customDomain', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidSlug(slug)
+        && existing().ownerId == request.auth.uid;
+
+      match /reviews/{reviewId} {
+        allow get: if isValidSlug(slug) && isValidId(reviewId);
+        allow list: if isValidSlug(slug) && resource.data.rating >= 1 && resource.data.rating <= 5;
+        allow create: if isVerifiedUser()
+          && isValidSlug(slug)
+          && isValidId(reviewId)
+          && isValidMarketplaceReview(incoming(), slug, reviewId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/publishedSites/$(slug));
+        allow update: if isVerifiedUser()
+          && isValidSlug(slug)
+          && isValidId(reviewId)
+          && existing().authorId == request.auth.uid
+          && isValidMarketplaceReview(incoming(), slug, reviewId)
+          && incoming().id == existing().id
+          && incoming().slug == existing().slug
+          && incoming().authorId == existing().authorId
+          && incoming().verifiedBuyer == existing().verifiedBuyer
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment']);
+        allow delete: if isVerifiedUser()
+          && isValidSlug(slug)
+          && isValidId(reviewId)
+          && existing().authorId == request.auth.uid;
+      }
+    }
+  }
+}

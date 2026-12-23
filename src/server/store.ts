@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  EmailNotificationRecord,
+  MarketplaceReview,
+  NotificationPreferences,
   PayoutRequest,
   PlatformSettings,
   PublishedApp,
@@ -17,6 +20,9 @@ export interface ServerStoreData {
   transactions: SaleTransaction[];
   payouts: PayoutRequest[];
   walletCards: WalletCard[];
+  reviews: MarketplaceReview[];
+  notifications: EmailNotificationRecord[];
+  notificationPrefs: Record<string, NotificationPreferences>;
   platform: PlatformSettings;
 }
 
@@ -120,6 +126,8 @@ const DEFAULT_DATA: ServerStoreData = {
       grossRevenueCents: 2400,
       creatorEarningsCents: 2040,
       platformFeesCents: 360,
+      avgRating: 5,
+      reviewsCount: 1,
     },
   ],
   projects: [],
@@ -161,6 +169,19 @@ const DEFAULT_DATA: ServerStoreData = {
   ],
   payouts: [],
   walletCards: [],
+  reviews: [
+    {
+      id: 'rev_seed_1',
+      slug: 'pulsesplit-mobile',
+      reviewerName: 'Tariq Sami',
+      rating: 5,
+      comment: 'Fast, accurate group trip calculations right on mobile.',
+      verifiedBuyer: true,
+      createdAt: new Date(Date.now() - 4800_000).toISOString(),
+    },
+  ],
+  notifications: [],
+  notificationPrefs: {},
   platform: {
     feePercent: 15,
     ownerEmail: 'yassinhelal2001@gmail.com',
@@ -187,18 +208,38 @@ export function readServerStore(): ServerStoreData {
     }
     const raw = fs.readFileSync(file, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<ServerStoreData>;
+    const reviews = Array.isArray(parsed.reviews)
+      ? parsed.reviews
+      : structuredClone(DEFAULT_DATA.reviews);
+
     const published = Array.isArray(parsed.published)
-      ? parsed.published.map((item) => ({
-          ...item,
-          creatorName: item.creatorName || 'Creator',
-          creatorEmail: item.creatorEmail || 'creator@example.com',
-          priceCents: Number.isFinite(item.priceCents) ? item.priceCents : 0,
-          summary: item.summary || '',
-          salesCount: Number.isFinite(item.salesCount) ? item.salesCount : 0,
-          grossRevenueCents: Number.isFinite(item.grossRevenueCents) ? item.grossRevenueCents : 0,
-          creatorEarningsCents: Number.isFinite(item.creatorEarningsCents) ? item.creatorEarningsCents : 0,
-          platformFeesCents: Number.isFinite(item.platformFeesCents) ? item.platformFeesCents : 0,
-        }))
+      ? parsed.published.map((item) => {
+          const itemReviews = reviews.filter((r) => r.slug === item.slug);
+          const avgRating =
+            itemReviews.length > 0
+              ? Number(
+                  (
+                    itemReviews.reduce((sum, r) => sum + r.rating, 0) /
+                    itemReviews.length
+                  ).toFixed(1),
+                )
+              : Number.isFinite(item.avgRating)
+                ? item.avgRating
+                : 0;
+          return {
+            ...item,
+            creatorName: item.creatorName || 'Creator',
+            creatorEmail: item.creatorEmail || 'creator@example.com',
+            priceCents: Number.isFinite(item.priceCents) ? item.priceCents : 0,
+            summary: item.summary || '',
+            salesCount: Number.isFinite(item.salesCount) ? item.salesCount : 0,
+            grossRevenueCents: Number.isFinite(item.grossRevenueCents) ? item.grossRevenueCents : 0,
+            creatorEarningsCents: Number.isFinite(item.creatorEarningsCents) ? item.creatorEarningsCents : 0,
+            platformFeesCents: Number.isFinite(item.platformFeesCents) ? item.platformFeesCents : 0,
+            avgRating,
+            reviewsCount: itemReviews.length > 0 ? itemReviews.length : item.reviewsCount || 0,
+          };
+        })
       : DEFAULT_DATA.published;
 
     if (!Array.isArray(parsed.transactions) && !published.some((p) => p.slug === 'pulsesplit-mobile')) {
@@ -214,6 +255,12 @@ export function readServerStore(): ServerStoreData {
         : DEFAULT_DATA.transactions,
       payouts: Array.isArray(parsed.payouts) ? parsed.payouts : [],
       walletCards: Array.isArray(parsed.walletCards) ? parsed.walletCards : [],
+      reviews,
+      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      notificationPrefs:
+        parsed.notificationPrefs && typeof parsed.notificationPrefs === 'object'
+          ? parsed.notificationPrefs
+          : {},
       platform: parsed.platform && typeof parsed.platform.feePercent === 'number'
         ? {
             feePercent: parsed.platform.feePercent,

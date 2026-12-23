@@ -328,3 +328,46 @@ export function repairCommonSandboxIssues(html: string, expectedLang: 'ar' | 'en
 
   return out;
 }
+
+export interface ParsedImageDataUrl {
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  base64Data: string;
+}
+
+export function parseImageDataUrl(raw: unknown): ParsedImageDataUrl | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2_900_000) return null;
+
+  const match = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match?.[1] || !match[2]) return null;
+
+  const rawMime = match[1].toLowerCase();
+  const mimeType: ParsedImageDataUrl['mimeType'] =
+    rawMime === 'image/png'
+      ? 'image/png'
+      : rawMime === 'image/webp'
+        ? 'image/webp'
+        : 'image/jpeg';
+
+  const base64Data = match[2].replace(/\s+/g, '');
+  if (base64Data.length < 24) return null;
+
+  return { mimeType, base64Data };
+}
+
+export function normalizeSuggestedUpgrades(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const results: string[] = [];
+  for (const entry of input) {
+    if (typeof entry !== 'string') continue;
+    const cleaned = entry.replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 6 || cleaned.length > 140) continue;
+    if (results.some((existing) => existing.toLowerCase() === cleaned.toLowerCase())) {
+      continue;
+    }
+    results.push(cleaned);
+    if (results.length >= 4) break;
+  }
+  return results;
+}

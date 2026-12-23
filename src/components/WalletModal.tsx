@@ -364,53 +364,53 @@ export function WalletModal({
       aria-modal="true"
       aria-labelledby="wallet-heading"
       dir={isAr ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden shadow-lg">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden shadow-lg">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Wallet className="w-5 h-5 text-blue-600 shrink-0" aria-hidden="true" />
-              <h2 id="wallet-heading" className="font-display text-lg font-bold text-slate-900 truncate">
+              <Wallet className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+              <h2 id="wallet-heading" className="font-display text-lg font-bold text-slate-900 dark:text-white truncate">
                 {t.title}
               </h2>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">{t.subtitle}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t.subtitle}</p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Close wallet"
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-5 bg-slate-50/50 flex-1">
+        <div className="p-6 overflow-y-auto space-y-5 bg-slate-50/50 dark:bg-slate-950/60 flex-1">
           {/* No-card publishing reassurance */}
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950 dark:text-emerald-200">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" aria-hidden="true" />
               <span>{t.noCardNotice}</span>
             </div>
           </div>
 
           {/* User Switcher Bar (All Users) */}
-          <div className="border border-slate-200 rounded-xl bg-white p-4 space-y-3">
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="wallet-user-email" className="text-xs font-semibold text-slate-900">
+              <label htmlFor="wallet-user-email" className="text-xs font-semibold text-slate-900 dark:text-white">
                 {t.accountLabel}
               </label>
               {wallet && (
                 <span
                   className={`text-[11px] font-semibold px-2.5 py-1 rounded-md ${
                     wallet.isPlatformOwner
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                      : 'bg-slate-100 text-slate-700'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   {wallet.isPlatformOwner ? t.ownerBadge : t.creatorBadge}
@@ -436,7 +436,7 @@ export function WalletModal({
                     setEmailInput(e.target.value);
                     setActiveEmail(e.target.value);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-600 focus:outline-none"
                 >
                   {knownWallets.map((kw) => (
                     <option key={kw.userEmail} value={kw.userEmail}>
@@ -454,11 +454,11 @@ export function WalletModal({
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
                   placeholder={t.switchEmailPlaceholder}
-                  className="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="flex-1 px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   {t.loadWallet}
                 </button>
@@ -468,21 +468,21 @@ export function WalletModal({
 
           {/* 3-Column Balance Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
-            <div className="border border-slate-200 rounded-xl bg-white p-4">
-              <div className="text-xs text-slate-500">{t.available}</div>
-              <div className="font-display text-2xl font-bold text-emerald-700 mt-1">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-4">
+              <div className="text-xs text-slate-500 dark:text-slate-400">{t.available}</div>
+              <div className="font-display text-2xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">
                 {loading && !wallet ? '...' : formatCents(wallet?.availableCents ?? 0)}
               </div>
             </div>
-            <div className="border border-slate-200 rounded-xl bg-white p-4">
-              <div className="text-xs text-slate-500">{t.totalEarned}</div>
-              <div className="font-display text-2xl font-bold text-slate-900 mt-1">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-4">
+              <div className="text-xs text-slate-500 dark:text-slate-400">{t.totalEarned}</div>
+              <div className="font-display text-2xl font-bold text-slate-900 dark:text-white mt-1">
                 {loading && !wallet ? '...' : formatCents(wallet?.totalEarnedCents ?? 0)}
               </div>
             </div>
-            <div className="border border-slate-200 rounded-xl bg-white p-4">
-              <div className="text-xs text-slate-500">{t.withdrawn}</div>
-              <div className="font-display text-2xl font-bold text-blue-700 mt-1">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-4">
+              <div className="text-xs text-slate-500 dark:text-slate-400">{t.withdrawn}</div>
+              <div className="font-display text-2xl font-bold text-blue-700 dark:text-blue-400 mt-1">
                 {loading && !wallet ? '...' : formatCents(wallet?.withdrawnCents ?? 0)}
               </div>
             </div>
@@ -491,10 +491,10 @@ export function WalletModal({
           {/* Main 2-Column Area: Linked Cards + Withdraw Anytime */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Cards Column (7 cols) */}
-            <div className="lg:col-span-7 border border-slate-200 rounded-xl bg-white p-5 space-y-4">
+            <div className="lg:col-span-7 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                   <span>
                     {t.cardsTitle} ({cards.length})
                   </span>
@@ -513,14 +513,14 @@ export function WalletModal({
               </div>
 
               {cardError && (
-                <div role="alert" className="flex items-start gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+                <div role="alert" className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg p-3">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{cardError}</span>
                 </div>
               )}
 
               {cardSuccess && (
-                <div role="status" className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                <div role="status" className="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg p-3">
                   <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{cardSuccess}</span>
                 </div>
@@ -529,11 +529,11 @@ export function WalletModal({
               {showAddCard && (
                 <form
                   onSubmit={(e) => void handleAddCard(e)}
-                  className="border border-slate-200 rounded-xl bg-slate-50 p-4 space-y-3"
+                  className="border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-950/60 p-4 space-y-3"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="card-holder" className="block text-xs font-medium text-slate-700 mb-1">
+                      <label htmlFor="card-holder" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                         {t.holderLabel}
                       </label>
                       <input
@@ -542,11 +542,11 @@ export function WalletModal({
                         value={holderName}
                         onChange={(e) => setHolderName(e.target.value)}
                         placeholder={t.holderPlaceholder}
-                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label htmlFor="card-label" className="block text-xs font-medium text-slate-700 mb-1">
+                      <label htmlFor="card-label" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                         {t.cardNickLabel}
                       </label>
                       <input
@@ -555,17 +555,17 @@ export function WalletModal({
                         value={cardLabel}
                         onChange={(e) => setCardLabel(e.target.value)}
                         placeholder={t.cardNickPlaceholder}
-                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="card-number" className="text-xs font-medium text-slate-700">
+                      <label htmlFor="card-number" className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         {t.cardNumberLabel}
                       </label>
-                      <span className="text-[11px] font-mono font-semibold text-blue-700">
+                      <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400">
                         {liveBrand}
                       </span>
                     </div>
@@ -578,13 +578,13 @@ export function WalletModal({
                       value={cardNumber}
                       onChange={(e) => setCardNumber(formatCardNumberInput(e.target.value))}
                       placeholder="4111 1111 1111 4242"
-                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="card-exp-month" className="block text-xs font-medium text-slate-700 mb-1">
+                      <label htmlFor="card-exp-month" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                         {t.expMonthLabel}
                       </label>
                       <input
@@ -596,11 +596,11 @@ export function WalletModal({
                         value={expiryMonth}
                         onChange={(e) => setExpiryMonth(e.target.value.replace(/\D/g, '').slice(0, 2))}
                         placeholder="12"
-                        className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label htmlFor="card-exp-year" className="block text-xs font-medium text-slate-700 mb-1">
+                      <label htmlFor="card-exp-year" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                         {t.expYearLabel}
                       </label>
                       <input
@@ -612,7 +612,7 @@ export function WalletModal({
                         value={expiryYear}
                         onChange={(e) => setExpiryYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
                         placeholder="28"
-                        className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -620,7 +620,7 @@ export function WalletModal({
                   <button
                     type="submit"
                     disabled={savingCard}
-                    className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 rounded-lg transition-colors"
+                    className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 rounded-lg transition-colors"
                   >
                     {savingCard ? t.savingCard : t.saveCardBtn}
                   </button>
@@ -628,7 +628,7 @@ export function WalletModal({
               )}
 
               {cards.length === 0 ? (
-                <div className="border border-dashed border-slate-200 rounded-xl p-5 text-center text-xs text-slate-500">
+                <div className="border border-dashed border-slate-200 dark:border-slate-700 rounded-xl p-5 text-center text-xs text-slate-500 dark:text-slate-400">
                   {t.noCards}
                 </div>
               ) : (
@@ -638,26 +638,26 @@ export function WalletModal({
                       key={card.id}
                       className={`border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
                         card.isDefault
-                          ? 'border-blue-300 bg-blue-50/40'
-                          : 'border-slate-200 bg-white'
+                          ? 'border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-blue-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60'
                       }`}
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-bold text-slate-900 px-2 py-0.5 bg-slate-100 rounded">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
                             {card.brand}
                           </span>
-                          <span dir="ltr" className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          <span dir="ltr" className="font-mono text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
                             {card.maskedNumber}
                           </span>
                           {card.isDefault && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700">
-                              <Star className="w-3 h-3 fill-blue-600 text-blue-600" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                              <Star className="w-3 h-3 fill-blue-600 text-blue-600 dark:fill-blue-400 dark:text-blue-400" aria-hidden="true" />
                               {t.defaultTag}
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500 tabular-nums">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                           {card.holderName}
                           {card.label ? ` · ${card.label}` : ''} · {card.expiryMonth}/{card.expiryYear}
                         </div>
@@ -668,7 +668,7 @@ export function WalletModal({
                           <button
                             type="button"
                             onClick={() => void handleSetDefaultCard(card.id)}
-                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors"
                           >
                             {t.setDefault}
                           </button>
@@ -677,7 +677,7 @@ export function WalletModal({
                           type="button"
                           onClick={() => void handleDeleteCard(card.id)}
                           aria-label={`${t.removeCard} ${card.maskedNumber}`}
-                          className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                          className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors"
                         >
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
@@ -687,31 +687,31 @@ export function WalletModal({
                 </ul>
               )}
 
-              <p className="text-[11px] text-slate-500 pt-1">{t.securityFooter}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">{t.securityFooter}</p>
             </div>
 
             {/* Withdraw Column (5 cols) */}
             <form
               onSubmit={(e) => void handleWithdraw(e)}
-              className="lg:col-span-5 border border-slate-200 rounded-xl bg-white p-5 space-y-3.5"
+              className="lg:col-span-5 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 space-y-3.5"
             >
               <div>
-                <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <ArrowDownToLine className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ArrowDownToLine className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                   <span>{t.withdrawTitle}</span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">{t.withdrawDesc}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.withdrawDesc}</p>
               </div>
 
               <div>
-                <label htmlFor="withdraw-card-select" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="withdraw-card-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   {t.selectCardLabel}
                 </label>
                 <select
                   id="withdraw-card-select"
                   value={selectedCardId}
                   onChange={(e) => setSelectedCardId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:border-blue-600 focus:outline-none"
                 >
                   {cards.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -724,7 +724,7 @@ export function WalletModal({
 
               {!selectedCardId && (
                 <div>
-                  <label htmlFor="withdraw-custom-method" className="block text-xs font-medium text-slate-700 mb-1">
+                  <label htmlFor="withdraw-custom-method" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     {t.useCustomMethod}
                   </label>
                   <input
@@ -733,14 +733,14 @@ export function WalletModal({
                     value={customMethod}
                     onChange={(e) => setCustomMethod(e.target.value)}
                     placeholder={t.customMethodPlaceholder}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
               )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="withdraw-amount" className="text-xs font-medium text-slate-700">
+                  <label htmlFor="withdraw-amount" className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t.amountLabel}
                   </label>
                   {(wallet?.availableCents ?? 0) >= 100 && (
@@ -749,7 +749,7 @@ export function WalletModal({
                       onClick={() =>
                         setWithdrawUsd(((wallet?.availableCents ?? 0) / 100).toFixed(2))
                       }
-                      className="text-[11px] font-semibold text-blue-700 hover:underline"
+                      className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
                     >
                       {t.withdrawAll} ({formatCents(wallet?.availableCents ?? 0)})
                     </button>
@@ -764,25 +764,25 @@ export function WalletModal({
                   value={withdrawUsd}
                   onChange={(e) => setWithdrawUsd(e.target.value)}
                   placeholder="10.00"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                 />
               </div>
 
               {withdrawError && (
-                <div role="alert" className="flex items-start gap-1.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
+                <div role="alert" className="flex items-start gap-1.5 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg p-2.5">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{withdrawError}</span>
                 </div>
               )}
 
               {withdrawSuccess && (
-                <div role="status" className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                <div role="status" className="text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg p-3">
                   {withdrawSuccess}
                 </div>
               )}
 
               {(wallet?.availableCents ?? 0) < 100 && (
-                <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2">
                   <p>{t.zeroBalanceHint}</p>
                   {onOpenMarketplace && (
                     <button
@@ -791,7 +791,7 @@ export function WalletModal({
                         onClose();
                         onOpenMarketplace();
                       }}
-                      className="font-semibold text-blue-700 hover:underline"
+                      className="font-semibold text-blue-700 dark:text-blue-400 hover:underline"
                     >
                       {t.openMarket}
                     </button>
@@ -802,7 +802,7 @@ export function WalletModal({
               <button
                 type="submit"
                 disabled={withdrawing || (wallet?.availableCents ?? 0) < 100}
-                className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 rounded-lg transition-colors"
+                className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 rounded-lg transition-colors"
               >
                 {withdrawing ? t.withdrawing : t.withdrawBtn}
               </button>
@@ -810,32 +810,32 @@ export function WalletModal({
           </div>
 
           {/* Withdrawal History */}
-          <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-slate-900">
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                 {t.historyTitle} ({withdrawals.length})
               </h3>
             </div>
 
             {withdrawals.length === 0 ? (
-              <p className="p-5 text-xs text-slate-500 text-center">{t.noHistory}</p>
+              <p className="p-5 text-xs text-slate-500 dark:text-slate-400 text-center">{t.noHistory}</p>
             ) : (
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {withdrawals.map((wd) => (
                   <li
                     key={wd.id}
                     className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <span dir="ltr" className="font-mono font-semibold text-slate-900">
+                      <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-white">
                         {wd.reference}
                       </span>
-                      <span className="text-slate-600">{wd.payoutMethod}</span>
-                      <span className="text-slate-400">· {formatRelativeTime(wd.createdAt)}</span>
+                      <span className="text-slate-600 dark:text-slate-300">{wd.payoutMethod}</span>
+                      <span className="text-slate-400 dark:text-slate-500">· {formatRelativeTime(wd.createdAt)}</span>
                     </div>
                     <div className="flex items-center gap-2 font-semibold">
-                      <span className="text-slate-900">{formatCents(wd.amountCents)}</span>
-                      <span className="text-emerald-700">· {t.completedStatus}</span>
+                      <span className="text-slate-900 dark:text-white">{formatCents(wd.amountCents)}</span>
+                      <span className="text-emerald-700 dark:text-emerald-400">· {t.completedStatus}</span>
                     </div>
                   </li>
                 ))}
